@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { signInWithGoogle, auth } from "../lib/firebase";
 import { signInWithEmailAndPassword, createUserWithEmailAndPassword } from "firebase/auth";
-import { GraduationCap, Globe, LogIn, Mail, Shield, MessageCircle, Users, Play, Facebook, Twitter, Instagram, Apple, PlayCircle, Award, BookOpen, Home as HomeIcon, Video, UserPlus, Phone, ChevronLeft, ChevronRight, X, Menu, Megaphone, Pin, ExternalLink, Calendar, Copy, Check, Gamepad2 } from "lucide-react";
+import { GraduationCap, Globe, LogIn, Mail, Shield, MessageCircle, Users, Play, Facebook, Twitter, Instagram, Apple, PlayCircle, Award, BookOpen, Home as HomeIcon, Video, Phone, ChevronLeft, ChevronRight, X, Menu, Megaphone, Pin, ExternalLink, Calendar, Copy, Check, Gamepad2 } from "lucide-react";
 import { getStudents, getStaffs, getAdminSettings, getPasswordRequests, savePasswordRequests, getAnnouncements, saveStudents, saveStaffs, getHomePageContent } from "../lib/db";
 import { getUserSession, saveUserSession } from "../lib/authSession";
 import { motion, AnimatePresence } from "motion/react";
@@ -867,12 +867,6 @@ export default function Home() {
                 
                 {!showStudentLogin ? (
                   <div className="w-full flex flex-col gap-3">
-                    <button 
-                      onClick={() => window.open("https://www.agaramdhines.lk/lp-profile/", "_blank")}
-                      className="w-full py-3 bg-gradient-to-r from-pink-500 to-rose-500 text-white font-bold rounded-xl hover:from-pink-600 hover:to-rose-600 transition-all shadow-md shadow-pink-100 flex items-center justify-center gap-2"
-                    >
-                      <UserPlus size={20} /> Register
-                    </button>
                     <button 
                       onClick={() => { setShowStudentLogin(true); setShowAdminLogin(false); setShowStaffLogin(false); }}
                       className="w-full py-3 bg-blue-600 text-white font-bold rounded-xl hover:bg-blue-700 transition-colors shadow-md shadow-blue-200"

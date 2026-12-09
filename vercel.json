@@ -1,7 +1,8 @@
 {
   "functions": {
     "api/edu-games.ts": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "includeFiles": "api/_eduGamesBundle.cjs"
     },
     "api/health.ts": {
       "maxDuration": 10
