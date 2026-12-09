@@ -1,10 +1,21 @@
 {
   "functions": {
-    "api/edu-games/[[...route]].ts": {
+    "api/edu-games.ts": {
       "maxDuration": 60
+    },
+    "api/health.ts": {
+      "maxDuration": 10
     }
   },
   "rewrites": [
+    {
+      "source": "/api/edu-games/(.*)",
+      "destination": "/api/edu-games?__edu_path=$1"
+    },
+    {
+      "source": "/api/edu-games",
+      "destination": "/api/edu-games"
+    },
     {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
