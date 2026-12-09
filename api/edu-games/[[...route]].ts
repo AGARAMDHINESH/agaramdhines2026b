@@ -29,5 +29,8 @@ app.use((req, res, next) => {
 app.use("/api/edu-games", eduGamesRoutes);
 
 export default function handler(req: IncomingMessage, res: ServerResponse) {
+  if (req.url && !req.url.startsWith("/api/edu-games")) {
+    req.url = `/api/edu-games${req.url.startsWith("/") ? "" : "/"}${req.url}`;
+  }
   return app(req as express.Request, res as express.Response);
 }
