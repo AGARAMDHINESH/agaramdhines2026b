@@ -13,9 +13,9 @@ import {
 import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import { purgeBloatedStorage } from "./safeStorage";
 
-// Suppress transient backend unreachable / offline warnings from cluttering console
+// Suppress transient WebChannel/offline SDK transport errors from cluttering console
 try {
-  setLogLevel('error');
+  setLogLevel('silent');
 } catch (_) {}
 
 // Purge any bloated legacy items so Firestore tab manager and client state never hit storage quota
@@ -46,7 +46,7 @@ try {
     localCache: persistentLocalCache({
       tabManager: persistentMultipleTabManager()
     }),
-    experimentalAutoDetectLongPolling: true,
+    experimentalForceLongPolling: true,
     ignoreUndefinedProperties: true
   });
 } catch (_) {
@@ -55,13 +55,13 @@ try {
       localCache: persistentLocalCache({
         tabManager: persistentSingleTabManager({})
       }),
-      experimentalAutoDetectLongPolling: true,
+      experimentalForceLongPolling: true,
       ignoreUndefinedProperties: true
     });
   } catch (__) {
     try {
       firestoreDb = initializeFirestore(app, {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
         ignoreUndefinedProperties: true
       });
     } catch (___) {
