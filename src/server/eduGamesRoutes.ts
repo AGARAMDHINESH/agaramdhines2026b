@@ -28,6 +28,8 @@ const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${FIREBASE_
 const TOKEN_SECRET =
   process.env.EDU_GAMES_SECRET ||
   process.env.GEMINI_API_KEY ||
+  process.env.GOOGLE_API_KEY ||
+  process.env.GOOGLE_GEMINI_API_KEY ||
   "agaram-dhines-edu-games-hmac-secret-2026-isolated";
 
 const STORE_FILE = process.env.VERCEL
@@ -3138,10 +3140,14 @@ router.post("/generate-from-material", async (req: Request, res: Response) => {
       });
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey =
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.GOOGLE_GEMINI_API_KEY;
     if (!apiKey) {
       return res.status(503).json({
-        error: "விளையாட்டு உருவாக்கச் சேவை தற்போது தயாராக இல்லை. நிர்வாகியைத் தொடர்பு கொள்ளவும்.",
+        error:
+          "விளையாட்டு உருவாக்கச் சேவை தற்போது தயாராக இல்லை. சர்வர் / Vercel Environment Variables-ல் GEMINI_API_KEY சேர்த்து Redeploy செய்யவும்.",
       });
     }
 

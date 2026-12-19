@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
-  getCourses, saveCourses, deleteCourse, getClasses, getStaffs, 
+  getCourses, saveCourses, deleteCourse, deleteCoursesBulk, getClasses, getStaffs, 
   getSubjects, saveSubjects, deleteSubject, getStudents, getFees,
   getCourseMaterials, getYoutubeLinks, getWebPosts,
   getStudentMenuLabels, saveStudentMenuLabels,
@@ -351,8 +351,15 @@ export default function Courses() {
   // Clear all old dummy/sample records from courses with 1 click
   const handleClearAllOldItems = async () => {
     if (window.confirm("Are you sure you want to delete all existing post items? This will reset the Post Library so you can start fresh.")) {
+      const freshCourses = await getCourses();
+      const allCourses = mergeArraysById(freshCourses, courses);
+      const allIds = allCourses.map((c: any) => c?.id).filter(Boolean);
       setCourses([]);
-      await saveCourses([]);
+      if (allIds.length > 0) {
+        await deleteCoursesBulk(allIds, allCourses);
+      } else {
+        await saveCourses([]);
+      }
       alert("Post Library cleared successfully! All old records have been removed.");
     }
   };
@@ -361,8 +368,15 @@ export default function Courses() {
   const handleCleanDuplicates = async () => {
     const raw = await getCourses();
     const clean = deduplicateCourses(raw);
-    const removedCount = raw.length - clean.length;
+    const keepIds = new Set(clean.map((c: any) => String(c?.id)));
+    const removedIds = raw
+      .map((c: any) => c?.id)
+      .filter((id: any) => id !== undefined && id !== null && !keepIds.has(String(id)));
+    const removedCount = removedIds.length;
     setCourses(clean);
+    if (removedIds.length > 0) {
+      await deleteCoursesBulk(removedIds, raw);
+    }
     await saveCourses(clean);
     alert(`தேவையற்ற / போலிப் பதிவுகள் நீக்கப்பட்டன (Removed ${removedCount} duplicate items)!`);
   };
@@ -1245,7 +1259,14 @@ export default function Courses() {
                 onClick={async () => {
                   const raw = await getCourses();
                   const deduped = deduplicateCourses(raw);
+                  const keepIds = new Set(deduped.map((c: any) => String(c?.id)));
+                  const removedIds = raw
+                    .map((c: any) => c?.id)
+                    .filter((id: any) => id !== undefined && id !== null && !keepIds.has(String(id)));
                   setCourses(deduped);
+                  if (removedIds.length > 0) {
+                    await deleteCoursesBulk(removedIds, raw);
+                  }
                   await saveCourses(deduped);
                   alert(`Consolidated into ${deduped.length} unique posts with all subjects merged.`);
                 }}

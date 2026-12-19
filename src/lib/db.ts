@@ -148,9 +148,224 @@ export const isParcelMatchDeleted = (parcel: any, deletedSet: Set<string>): bool
   return false;
 };
 
+// ---------------- Unified Persistent Tombstone & Anti-Resurrection System ----------------
+const TOMBSTONED_LINK_KEYS = new Set<string>([
+  'youtubeLinks',
+  'courseMaterials',
+  'courses',
+  'allUnifiedLinks',
+  'zoomLinks',
+  'webPosts',
+]);
+
+const COLLECTION_BACKED_TOMBSTONE_KEYS = new Set<string>([
+  'youtubeLinks',
+  'courseMaterials',
+  'courses',
+  'allUnifiedLinks',
+  'zoomLinks',
+]);
+
+const TOMBSTONE_MAX_SIZE = 2000;
+
+export const getDeletedItemIds = (key: string): string[] => {
+  try {
+    const raw = safeGetItem(`${key}_deleted`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return Array.from(new Set(parsed.map((id: any) => String(id || '').trim()).filter(Boolean)));
+      }
+    }
+  } catch (_) {}
+  return [];
+};
+
+const saveDeletedItemIdsLocal = (key: string, ids: string[]): string[] => {
+  const clean = Array.from(new Set(ids.map((id) => String(id || '').trim()).filter(Boolean))).slice(-TOMBSTONE_MAX_SIZE);
+  try {
+    safeSetItem(`${key}_deleted`, JSON.stringify(clean));
+  } catch (_) {}
+  return clean;
+};
+
+export const filterOutDeletedItems = <T = any>(key: string, list: T[]): T[] => {
+  if (!Array.isArray(list)) return [];
+  const deletedSet = new Set(getDeletedItemIds(key));
+  if (deletedSet.size === 0) return list;
+  return list.filter((item: any) => item && !deletedSet.has(String(item.id)));
+};
+
+export const syncRemoteDeletedItemIds = async (key: string): Promise<Set<string>> => {
+  const localIds = getDeletedItemIds(key);
+  let merged = localIds;
+  if (isFirebaseConfigured) {
+    try {
+      const snap = await getDoc(doc(db, 'singletons', `${key}_deleted`));
+      if (snap.exists() && Array.isArray(snap.data()?.data)) {
+        const remoteIds = snap.data().data.map((id: any) => String(id || '').trim()).filter(Boolean);
+        merged = saveDeletedItemIdsLocal(key, [...localIds, ...remoteIds]);
+      }
+    } catch (_) {}
+  }
+  return new Set(merged);
+};
+
+export const recordDeletedItemIds = async (key: string, ids: Array<string | number>): Promise<string[]> => {
+  const targetIds = Array.from(new Set(ids.map((id) => String(id || '').trim()).filter(Boolean)));
+  const existingLocal = getDeletedItemIds(key);
+  let merged = saveDeletedItemIdsLocal(key, [...existingLocal, ...targetIds]);
+
+  if (isFirebaseConfigured && targetIds.length > 0) {
+    try {
+      const remoteSnap = await getDoc(doc(db, 'singletons', `${key}_deleted`));
+      if (remoteSnap.exists() && Array.isArray(remoteSnap.data()?.data)) {
+        const remoteIds = remoteSnap.data().data.map((id: any) => String(id || '').trim()).filter(Boolean);
+        merged = saveDeletedItemIdsLocal(key, [...remoteIds, ...merged]);
+      }
+    } catch (_) {}
+
+    try {
+      await setDoc(
+        doc(db, 'singletons', `${key}_deleted`),
+        { data: merged, updatedAt: Date.now() },
+        { merge: false }
+      );
+    } catch (e) {
+      console.warn(`Failed to sync deleted tombstones for ${key}:`, e);
+    }
+  }
+
+  return merged;
+};
+
+export const deleteCollectionItemsBulk = async (
+  key: string,
+  ids: Array<string | number>,
+  baseItems?: any[],
+  transformAfterFilter?: (items: any[]) => any[]
+): Promise<any[]> => {
+  const targetIds = Array.from(
+    new Set((Array.isArray(ids) ? ids : []).map((id) => String(id || '').trim()).filter(Boolean))
+  );
+
+  // Read current local cache
+  let currentLocal: any[] = [];
+  try {
+    const rawLocal = safeGetItem(key);
+    if (rawLocal) {
+      const parsed = JSON.parse(rawLocal);
+      if (Array.isArray(parsed)) currentLocal = parsed;
+    }
+  } catch (_) {}
+
+  if (targetIds.length === 0) {
+    const base = Array.isArray(baseItems) ? mergeArraysById(baseItems, currentLocal) : currentLocal;
+    return filterOutDeletedItems(key, base);
+  }
+
+  // 1. Immediately persist tombstones locally so listeners never resurrect these items
+  const existingDeleted = getDeletedItemIds(key);
+  const localDeleted = saveDeletedItemIdsLocal(key, [...existingDeleted, ...targetIds]);
+  const deletedSet = new Set(localDeleted);
+
+  // 2. Build filtered list once and update local cache immediately
+  const sourceList = Array.isArray(baseItems)
+    ? mergeArraysById(baseItems, currentLocal)
+    : currentLocal;
+  let updated = sourceList.filter((item) => item && !deletedSet.has(String(item.id)));
+  if (transformAfterFilter) {
+    updated = transformAfterFilter(updated);
+  }
+
+  try {
+    safeSetItem(key, JSON.stringify(updated));
+    safeSetItem(`${key}_lastSavedAt`, String(Date.now()));
+  } catch (_) {}
+
+  // 3. Persist tombstones + delete individual Firestore docs + update singleton cleanly
+  if (isFirebaseConfigured) {
+    // 3a. Sync tombstones to Firestore first
+    try {
+      let mergedDeleted = localDeleted;
+      try {
+        const remoteSnap = await getDoc(doc(db, 'singletons', `${key}_deleted`));
+        if (remoteSnap.exists() && Array.isArray(remoteSnap.data()?.data)) {
+          mergedDeleted = saveDeletedItemIdsLocal(key, [...remoteSnap.data().data, ...localDeleted]);
+        }
+      } catch (_) {}
+      await setDoc(
+        doc(db, 'singletons', `${key}_deleted`),
+        { data: mergedDeleted, updatedAt: Date.now() },
+        { merge: false }
+      );
+    } catch (e) {
+      console.warn(`Firebase tombstone write warning for ${key}:`, e);
+    }
+
+    // 3b. Permanently batch-delete documents from Firestore collection
+    if (COLLECTION_BACKED_TOMBSTONE_KEYS.has(key)) {
+      try {
+        const CHUNK_SIZE = 400;
+        for (let i = 0; i < targetIds.length; i += CHUNK_SIZE) {
+          const chunk = targetIds.slice(i, i + CHUNK_SIZE);
+          const batch = writeBatch(db);
+          chunk.forEach((docId) => {
+            batch.delete(doc(db, key, docId));
+          });
+          await batch.commit();
+        }
+      } catch (e) {
+        console.warn(`Firebase batch delete warning for ${key}:`, e);
+        await Promise.allSettled(targetIds.map((docId) => deleteDoc(doc(db, key, docId))));
+      }
+    }
+
+    // 3c. Overwrite singleton doc cleanly with filtered items
+    try {
+      await setDoc(
+        doc(db, 'singletons', key),
+        { data: updated, updatedAt: Date.now() },
+        { merge: false }
+      );
+    } catch (e) {
+      console.warn(`Firebase singleton cleanup warning for ${key}:`, e);
+    }
+  }
+
+  // 4. Notify UI listeners ONCE after state & Firestore updates settle
+  window.dispatchEvent(new CustomEvent('db_updated', { detail: { key, data: updated } }));
+  return updated;
+};
+
 const setupRealtimeListener = (key: string) => {
   if (!isFirebaseConfigured || activeListeners[key]) return;
   try {
+    // Subscribe to remote deletion tombstones for all link/material collections
+    if (TOMBSTONED_LINK_KEYS.has(key) && !activeListeners[`${key}_deleted`]) {
+      const delUnsub = onSnapshot(doc(db, 'singletons', `${key}_deleted`), (delSnap) => {
+        if (delSnap.exists() && Array.isArray(delSnap.data()?.data)) {
+          const remoteIds = delSnap.data().data.map((id: any) => String(id || '').trim()).filter(Boolean);
+          const merged = saveDeletedItemIdsLocal(key, [...getDeletedItemIds(key), ...remoteIds]);
+          const delSet = new Set(merged);
+          try {
+            const rawLocal = safeGetItem(key);
+            if (rawLocal) {
+              const localList = JSON.parse(rawLocal);
+              if (Array.isArray(localList)) {
+                const filtered = localList.filter((item: any) => item && !delSet.has(String(item.id)));
+                if (filtered.length !== localList.length) {
+                  safeSetItem(key, JSON.stringify(filtered));
+                  window.dispatchEvent(new CustomEvent('db_updated', { detail: { key, data: filtered } }));
+                }
+              }
+            }
+          } catch (_) {}
+        }
+      }, () => {});
+      activeListeners[`${key}_deleted`] = delUnsub;
+    }
+
     const singletonRef = doc(db, 'singletons', key);
     const unsub = onSnapshot(singletonRef, (snapshot) => {
       if (snapshot.exists() && snapshot.data()?.data !== undefined) {
@@ -163,6 +378,12 @@ const setupRealtimeListener = (key: string) => {
         if (key === 'parcelDeliveries' && Array.isArray(serverData)) {
           const { clean } = deduplicateParcels(serverData);
           serverData = clean;
+        }
+        if (TOMBSTONED_LINK_KEYS.has(key) && Array.isArray(serverData)) {
+          serverData = filterOutDeletedItems(key, serverData);
+          try {
+            safeSetItem(key, JSON.stringify(serverData));
+          } catch (_) {}
         }
         window.dispatchEvent(new CustomEvent('db_updated', { detail: { key, data: serverData } }));
       }
@@ -210,34 +431,31 @@ const setupRealtimeListener = (key: string) => {
     // Also listen to collection changes for courses / post library
     if (key === 'courses') {
       const colUnsub = onSnapshot(collection(db, 'courses'), (colSnap) => {
-        if (!colSnap.empty) {
-          const list = colSnap.docs.map(d => ({ ...d.data(), id: d.id }));
-          
-          let deletedIds: string[] = [];
-          try {
-            const rawDeleted = safeGetItem('courses_deleted');
-            if (rawDeleted) deletedIds = JSON.parse(rawDeleted);
-          } catch (_) {}
+        const list = colSnap.empty ? [] : colSnap.docs.map(d => ({ ...d.data(), id: d.id }));
+        const deletedSet = new Set(getDeletedItemIds('courses'));
 
-          let localCourses: any[] = [];
-          try {
-            const rawLocal = safeGetItem('courses');
-            if (rawLocal) localCourses = JSON.parse(rawLocal);
-          } catch (_) {}
+        let localCourses: any[] = [];
+        try {
+          const rawLocal = safeGetItem('courses');
+          if (rawLocal) localCourses = JSON.parse(rawLocal);
+        } catch (_) {}
 
-          const merged = mergeArraysById(list, localCourses).filter(u => !deletedIds.includes(String(u.id)));
-          merged.sort((a: any, b: any) => {
-            const timeA = new Date(a.createdAt || a.date || a.updatedAt || 0).getTime() || 0;
-            const timeB = new Date(b.createdAt || b.date || b.updatedAt || 0).getTime() || 0;
-            return timeB - timeA;
-          });
-          
-          try {
-            safeSetItem('courses', JSON.stringify(merged));
-          } catch (_) {}
-
-          window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'courses', data: merged } }));
+        if (colSnap.empty && localCourses.length === 0) {
+          return;
         }
+
+        const merged = mergeArraysById(list, localCourses).filter(u => u && !deletedSet.has(String(u.id)));
+        merged.sort((a: any, b: any) => {
+          const timeA = new Date(a.createdAt || a.date || a.updatedAt || 0).getTime() || 0;
+          const timeB = new Date(b.createdAt || b.date || b.updatedAt || 0).getTime() || 0;
+          return timeB - timeA;
+        });
+
+        try {
+          safeSetItem('courses', JSON.stringify(merged));
+        } catch (_) {}
+
+        window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'courses', data: merged } }));
       }, (err: any) => {
         if (err?.code !== 'unavailable') {
           console.warn("Realtime courses collection error:", err?.message || err);
@@ -317,54 +535,111 @@ const setupRealtimeListener = (key: string) => {
       activeListeners[`${key}_col`] = colUnsub;
     }
 
-    // Also listen to collection changes for youtubeLinks so videos are never lost
+    // Also listen to collection changes for youtubeLinks so videos are never lost or resurrected
     if (key === 'youtubeLinks') {
       const colUnsub = onSnapshot(collection(db, 'youtubeLinks'), (colSnap) => {
-        if (!colSnap.empty) {
-          const list = colSnap.docs.map(d => ({ ...d.data(), id: d.id }));
-          
-          let deletedIds: string[] = [];
-          try {
-            const rawDeleted = safeGetItem('youtubeLinks_deleted');
-            if (rawDeleted) deletedIds = JSON.parse(rawDeleted);
-          } catch (_) {}
+        const list = colSnap.empty ? [] : colSnap.docs.map(d => ({ ...d.data(), id: d.id }));
+        const deletedSet = new Set(getDeletedItemIds('youtubeLinks'));
 
-          let localLinks: any[] = [];
-          try {
-            const rawLocal = safeGetItem('youtubeLinks');
-            if (rawLocal) localLinks = JSON.parse(rawLocal);
-          } catch (_) {}
+        let localLinks: any[] = [];
+        try {
+          const rawLocal = safeGetItem('youtubeLinks');
+          if (rawLocal) localLinks = JSON.parse(rawLocal);
+        } catch (_) {}
 
-          const merged = mergeArraysById(list, localLinks).filter(u => !deletedIds.includes(String(u.id)));
-          
-          merged.sort((a: any, b: any) => {
-            const timeA = new Date(a.date || a.createdAt || a.updatedAt || 0).getTime() || 0;
-            const timeB = new Date(b.date || b.createdAt || b.updatedAt || 0).getTime() || 0;
-            return timeB - timeA;
-          });
-
-          const sanitized = merged.map(item => {
-            if (!item) return item;
-            let subject = item.subject;
-            if (typeof subject === 'string' && subject.trim().toLowerCase() === 'tamil') {
-              subject = 'தமிழ்';
-            }
-            let subjects = item.subjects;
-            if (Array.isArray(subjects)) {
-              subjects = sanitizeSubjectList(subjects);
-            }
-            return { ...item, subject, subjects };
-          });
-          
-          try {
-            safeSetItem('youtubeLinks', JSON.stringify(sanitized));
-          } catch (_) {}
-
-          window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'youtubeLinks', data: sanitized } }));
+        if (colSnap.empty && localLinks.length === 0) {
+          return;
         }
+
+        const merged = mergeArraysById(list, localLinks).filter(u => u && !deletedSet.has(String(u.id)));
+
+        merged.sort((a: any, b: any) => {
+          const timeA = new Date(a.date || a.createdAt || a.updatedAt || 0).getTime() || 0;
+          const timeB = new Date(b.date || b.createdAt || b.updatedAt || 0).getTime() || 0;
+          return timeB - timeA;
+        });
+
+        const sanitized = merged.map(item => {
+          if (!item) return item;
+          let subject = item.subject;
+          if (typeof subject === 'string' && subject.trim().toLowerCase() === 'tamil') {
+            subject = 'தமிழ்';
+          }
+          let subjects = item.subjects;
+          if (Array.isArray(subjects)) {
+            subjects = sanitizeSubjectList(subjects);
+          }
+          return { ...item, subject, subjects };
+        });
+
+        try {
+          safeSetItem('youtubeLinks', JSON.stringify(sanitized));
+        } catch (_) {}
+
+        window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'youtubeLinks', data: sanitized } }));
       }, (err: any) => {
         if (err?.code !== 'unavailable') {
           console.warn("Realtime youtubeLinks collection error:", err?.message || err);
+        }
+      });
+      activeListeners[`${key}_col`] = colUnsub;
+    }
+
+    // Also listen to collection changes for courseMaterials so deleted links never resurrect
+    if (key === 'courseMaterials') {
+      const colUnsub = onSnapshot(collection(db, 'courseMaterials'), (colSnap) => {
+        const list = colSnap.empty ? [] : colSnap.docs.map(d => ({ ...d.data(), id: d.id }));
+        const deletedSet = new Set(getDeletedItemIds('courseMaterials'));
+
+        let localItems: any[] = [];
+        try {
+          const rawLocal = safeGetItem('courseMaterials');
+          if (rawLocal) localItems = JSON.parse(rawLocal);
+        } catch (_) {}
+
+        if (colSnap.empty && localItems.length === 0) {
+          return;
+        }
+
+        const merged = mergeArraysById(list, localItems).filter(u => u && !deletedSet.has(String(u.id)));
+        try {
+          safeSetItem('courseMaterials', JSON.stringify(merged));
+        } catch (_) {}
+        window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'courseMaterials', data: merged } }));
+      }, (err: any) => {
+        if (err?.code !== 'unavailable') {
+          console.warn("Realtime courseMaterials collection error:", err?.message || err);
+        }
+      });
+      activeListeners[`${key}_col`] = colUnsub;
+    }
+
+    // Also listen to collection changes for allUnifiedLinks so deleted channel/course links never resurrect
+    if (key === 'allUnifiedLinks') {
+      const colUnsub = onSnapshot(collection(db, 'allUnifiedLinks'), (colSnap) => {
+        const list = colSnap.empty ? [] : colSnap.docs.map(d => ({ ...d.data(), id: d.id }));
+        const deletedSet = new Set(getDeletedItemIds('allUnifiedLinks'));
+
+        let localItems: any[] = [];
+        try {
+          const rawLocal = safeGetItem('allUnifiedLinks');
+          if (rawLocal) localItems = JSON.parse(rawLocal);
+        } catch (_) {}
+
+        if (colSnap.empty && localItems.length === 0) {
+          return;
+        }
+
+        const merged = mergeArraysById(list, localItems)
+          .filter(u => u && !deletedSet.has(String(u.id)))
+          .sort((a: any, b: any) => (Number(a.order) || 9999) - (Number(b.order) || 9999));
+        try {
+          safeSetItem('allUnifiedLinks', JSON.stringify(merged));
+        } catch (_) {}
+        window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'allUnifiedLinks', data: merged } }));
+      }, (err: any) => {
+        if (err?.code !== 'unavailable') {
+          console.warn("Realtime allUnifiedLinks collection error:", err?.message || err);
         }
       });
       activeListeners[`${key}_col`] = colUnsub;
@@ -484,6 +759,12 @@ export const getData = async (key: string, defaultValue: any) => {
   if (isFirebaseConfigured) {
     try {
       const fetchFirebase = async () => {
+        // 0. Sync remote tombstones first for deleted link/material collections
+        let deletedSet: Set<string> | null = null;
+        if (TOMBSTONED_LINK_KEYS.has(key)) {
+          deletedSet = await syncRemoteDeletedItemIds(key);
+        }
+
         // 1. Fetch from singletons collection in database
         try {
           const singletonRef = doc(db, 'singletons', key);
@@ -498,6 +779,9 @@ export const getData = async (key: string, defaultValue: any) => {
             if (key === 'parcelDeliveries' && Array.isArray(data)) {
               const { clean } = deduplicateParcels(data);
               data = clean;
+            }
+            if (deletedSet && Array.isArray(data)) {
+              data = data.filter((item: any) => item && !deletedSet!.has(String(item.id)));
             }
             return data;
           }
@@ -527,6 +811,9 @@ export const getData = async (key: string, defaultValue: any) => {
               if (key === 'parcelDeliveries' && Array.isArray(colData)) {
                 const { clean } = deduplicateParcels(colData as any);
                 colData = clean as any;
+              }
+              if (deletedSet && Array.isArray(colData)) {
+                colData = colData.filter((item: any) => item && !deletedSet!.has(String(item.id)));
               }
               if (colData.length > 0) {
                 // Keep singleton in sync
@@ -572,6 +859,9 @@ export const getData = async (key: string, defaultValue: any) => {
       if (key === 'parcelDeliveries' && Array.isArray(parsed)) {
         const { clean } = deduplicateParcels(parsed);
         return clean;
+      }
+      if (TOMBSTONED_LINK_KEYS.has(key) && Array.isArray(parsed)) {
+        return filterOutDeletedItems(key, parsed);
       }
       return parsed;
     }
@@ -1055,11 +1345,7 @@ export const saveCustomKnowledgeGrades = async (grades: string[]): Promise<strin
 export const getAllUnifiedLinks = async (): Promise<UnifiedLinkItem[]> => {
   setupRealtimeListener('allUnifiedLinks');
 
-  let deletedIds: string[] = [];
-  try {
-    const rawDeleted = safeGetItem('allUnifiedLinks_deleted');
-    if (rawDeleted) deletedIds = JSON.parse(rawDeleted);
-  } catch (_) {}
+  const deletedSet = await syncRemoteDeletedItemIds('allUnifiedLinks');
 
   let localLinks: UnifiedLinkItem[] = [];
   try {
@@ -1084,10 +1370,7 @@ export const getAllUnifiedLinks = async (): Promise<UnifiedLinkItem[]> => {
     } catch (_) {}
   }
 
-  let combined = mergeArraysById(remoteLinks, localLinks);
-  if (deletedIds.length > 0) {
-    combined = combined.filter(l => !deletedIds.includes(String(l.id)));
-  }
+  const combined = mergeArraysById(remoteLinks, localLinks).filter(l => l && !deletedSet.has(String(l.id)));
 
   if (combined.length > 0) {
     const sorted = [...combined].sort((a, b) => (Number(a.order) || 9999) - (Number(b.order) || 9999));
@@ -1100,27 +1383,20 @@ export const getAllUnifiedLinks = async (): Promise<UnifiedLinkItem[]> => {
   const existing = await getData('allUnifiedLinks', []);
   if (Array.isArray(existing) && existing.length > 0) {
     return [...existing]
-      .filter(l => !deletedIds.includes(String(l.id)))
+      .filter(l => l && !deletedSet.has(String(l.id)))
       .sort((a, b) => (Number(a.order) || 9999) - (Number(b.order) || 9999));
   }
   return [];
 };
 
 export const saveAllUnifiedLinks = async (links: UnifiedLinkItem[]) => {
-  const cleanList = Array.isArray(links) ? links : [];
+  const cleanList = filterOutDeletedItems('allUnifiedLinks', Array.isArray(links) ? links : []);
   const ordered = cleanList.map((item, idx) => ({
     ...item,
     order: typeof item.order === 'number' ? item.order : (idx + 1)
   })).sort((a, b) => a.order - b.order);
 
   try {
-    const rawDeleted = safeGetItem('allUnifiedLinks_deleted');
-    if (rawDeleted) {
-      const deletedIds: string[] = JSON.parse(rawDeleted);
-      const savedIds = ordered.map(s => String(s.id));
-      const cleanedDeleted = deletedIds.filter(d => !savedIds.includes(d));
-      safeSetItem('allUnifiedLinks_deleted', JSON.stringify(cleanedDeleted));
-    }
     safeSetItem('allUnifiedLinks', JSON.stringify(ordered));
     safeSetItem('allUnifiedLinks_lastSavedAt', String(Date.now()));
   } catch (_) {}
@@ -1155,35 +1431,15 @@ export const saveAllUnifiedLinks = async (links: UnifiedLinkItem[]) => {
   return ordered;
 };
 
-// Strict Manual Admin Deletion for Unified Links - deletes from both local state and Firestore
+// Strict Manual Admin Deletion for Unified Links - deletes permanently from local cache and Firestore
 export const deleteUnifiedLink = async (id: string) => {
-  const targetId = String(id);
-  try {
-    const rawDeleted = safeGetItem('allUnifiedLinks_deleted') || '[]';
-    const deletedIds: string[] = JSON.parse(rawDeleted);
-    if (!deletedIds.includes(targetId)) {
-      deletedIds.push(targetId);
-      safeSetItem('allUnifiedLinks_deleted', JSON.stringify(deletedIds.slice(-500)));
-    }
-  } catch (_) {}
-
   const current = await getAllUnifiedLinks();
-  const filtered = current.filter(item => String(item.id) !== targetId);
-  const reindexed = filtered.map((item, idx) => ({
-    ...item,
-    order: idx + 1
-  }));
-
-  await saveAllUnifiedLinks(reindexed);
-
-  if (isFirebaseConfigured) {
-    try {
-      await deleteDoc(doc(db, 'allUnifiedLinks', targetId));
-    } catch (e) {
-      console.warn("Error deleting allUnifiedLinks doc from Firebase:", e);
-    }
-  }
-  return reindexed;
+  return deleteCollectionItemsBulk(
+    'allUnifiedLinks',
+    [id],
+    current,
+    (items) => items.map((item, idx) => ({ ...item, order: idx + 1 }))
+  );
 };
 
 export const getPasswordRequests = () => getData('passwordRequests', []);
@@ -2076,30 +2332,18 @@ export const getZoomLinks = async () => {
   
   return activeLinks;
 };
-export const saveZoomLinks = (links: any) => saveData('zoomLinks', Array.isArray(links) ? links : []);
+export const saveZoomLinks = (links: any) =>
+  saveData('zoomLinks', filterOutDeletedItems('zoomLinks', Array.isArray(links) ? links : []));
 
 export const deleteZoomLink = async (id: string | number) => {
-  const targetId = String(id);
   const current = await getData('zoomLinks', []);
-  const currentArray = Array.isArray(current) ? current : [];
-  const updated = currentArray.filter(l => String(l.id) !== targetId);
-  await saveZoomLinks(updated);
-  if (isFirebaseConfigured) {
-    try {
-      await deleteDoc(doc(db, 'zoomLinks', targetId));
-    } catch (_) {}
-  }
-  return updated;
+  return deleteCollectionItemsBulk('zoomLinks', [id], Array.isArray(current) ? current : []);
 };
 
 export const getCourses = async (): Promise<any[]> => {
   setupRealtimeListener('courses');
 
-  let deletedIds: string[] = [];
-  try {
-    const rawDeleted = safeGetItem('courses_deleted');
-    if (rawDeleted) deletedIds = JSON.parse(rawDeleted);
-  } catch (_) {}
+  const deletedSet = await syncRemoteDeletedItemIds('courses');
 
   let localCourses: any[] = [];
   try {
@@ -2132,11 +2376,8 @@ export const getCourses = async (): Promise<any[]> => {
     } catch (_) {}
   }
 
-  // Merge remote and local so newly created posts in local are NEVER discarded
-  let combined = mergeArraysById(remoteCourses, localCourses);
-  if (deletedIds.length > 0) {
-    combined = combined.filter(c => !deletedIds.includes(String(c.id)));
-  }
+  // Merge remote and local, always excluding permanently deleted IDs
+  const combined = mergeArraysById(remoteCourses, localCourses).filter(c => c && !deletedSet.has(String(c.id)));
 
   if (combined.length > 0) {
     combined.sort((a, b) => {
@@ -2152,35 +2393,24 @@ export const getCourses = async (): Promise<any[]> => {
 
   const raw = await getData('courses', null);
   if (raw && Array.isArray(raw) && raw.length > 0) {
-    return raw.filter(c => !deletedIds.includes(String(c.id)));
+    return raw.filter(c => c && !deletedSet.has(String(c.id)));
   }
 
   return [];
 };
 
 export const saveCourses = async (courses: any[]) => {
-  const cleanList = Array.isArray(courses) ? courses : [];
+  const cleanList = filterOutDeletedItems('courses', Array.isArray(courses) ? courses : []);
 
-  // Remove saved item IDs from deleted tombstone list if they were re-saved
   try {
-    const rawDeleted = safeGetItem('courses_deleted');
-    if (rawDeleted) {
-      const deletedIds: string[] = JSON.parse(rawDeleted);
-      const savedIds = cleanList.map(s => String(s.id));
-      const cleanedDeleted = deletedIds.filter(d => !savedIds.includes(d));
-      safeSetItem('courses_deleted', JSON.stringify(cleanedDeleted));
-    }
-
     safeSetItem('courses', JSON.stringify(cleanList));
     safeSetItem('courses_lastSavedAt', String(Date.now()));
   } catch (e) {
     console.warn("Error caching courses locally:", e);
   }
 
-  // Dispatch UI update immediately with cleanList
   window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'courses', data: cleanList } }));
 
-  // Fast Parallel Save to Firebase Firestore collection and singleton
   if (isFirebaseConfigured) {
     try {
       const savePromises = cleanList.map(item => {
@@ -2193,7 +2423,6 @@ export const saveCourses = async (courses: any[]) => {
         return Promise.resolve();
       });
 
-      // Also update singleton in background
       savePromises.push(
         setDoc(doc(db, 'singletons', 'courses'), {
           data: cleanList,
@@ -2209,40 +2438,18 @@ export const saveCourses = async (courses: any[]) => {
   }
 };
 
+export const deleteCoursesBulk = async (ids: Array<string | number>, baseCourses?: any[]) => {
+  return deleteCollectionItemsBulk('courses', ids, baseCourses);
+};
+
 export const deleteCourse = async (id: string) => {
-  const targetId = String(id);
-  // Mark in tombstone
-  try {
-    const rawDeleted = safeGetItem('courses_deleted') || '[]';
-    const deletedIds: string[] = JSON.parse(rawDeleted);
-    if (!deletedIds.includes(targetId)) {
-      deletedIds.push(targetId);
-      safeSetItem('courses_deleted', JSON.stringify(deletedIds.slice(-200)));
-    }
-  } catch (_) {}
-
-  const current = await getCourses();
-  const updated = current.filter(c => String(c.id) !== targetId);
-  await saveCourses(updated);
-
-  if (isFirebaseConfigured) {
-    try {
-      await deleteDoc(doc(db, 'courses', targetId));
-    } catch (e) {
-      console.warn("Error deleting course document from Firebase:", e);
-    }
-  }
-  return updated;
+  return deleteCollectionItemsBulk('courses', [id]);
 };
 
 export const getCourseMaterials = async (): Promise<any[]> => {
   setupRealtimeListener('courseMaterials');
 
-  let deletedIds: string[] = [];
-  try {
-    const rawDeleted = safeGetItem('courseMaterials_deleted');
-    if (rawDeleted) deletedIds = JSON.parse(rawDeleted);
-  } catch (_) {}
+  const deletedSet = await syncRemoteDeletedItemIds('courseMaterials');
 
   let localMaterials: any[] = [];
   try {
@@ -2267,15 +2474,12 @@ export const getCourseMaterials = async (): Promise<any[]> => {
     } catch (_) {}
   }
 
-  let combined = mergeArraysById(remoteMaterials, localMaterials);
-  if (deletedIds.length > 0) {
-    combined = combined.filter(m => !deletedIds.includes(String(m.id)));
-  }
+  let combined = mergeArraysById(remoteMaterials, localMaterials).filter(m => m && !deletedSet.has(String(m.id)));
 
   if (combined.length === 0) {
     const raw = await getData('courseMaterials', []);
     if (Array.isArray(raw) && raw.length > 0) {
-      combined = raw.filter(m => !deletedIds.includes(String(m.id)));
+      combined = raw.filter(m => m && !deletedSet.has(String(m.id)));
     }
   }
 
@@ -2300,17 +2504,9 @@ export const getCourseMaterials = async (): Promise<any[]> => {
 };
 
 export const saveCourseMaterials = async (materials: any) => {
-  const cleanList = Array.isArray(materials) ? materials : [];
+  const cleanList = filterOutDeletedItems('courseMaterials', Array.isArray(materials) ? materials : []);
 
   try {
-    const rawDeleted = safeGetItem('courseMaterials_deleted');
-    if (rawDeleted) {
-      const deletedIds: string[] = JSON.parse(rawDeleted);
-      const savedIds = cleanList.map(s => String(s.id));
-      const cleanedDeleted = deletedIds.filter(d => !savedIds.includes(d));
-      safeSetItem('courseMaterials_deleted', JSON.stringify(cleanedDeleted));
-    }
-
     safeSetItem('courseMaterials', JSON.stringify(cleanList));
     safeSetItem('courseMaterials_lastSavedAt', String(Date.now()));
   } catch (e) {
@@ -2347,27 +2543,12 @@ export const saveCourseMaterials = async (materials: any) => {
   return cleanList;
 };
 
-export const deleteCourseMaterial = async (id: string | number) => {
-  const targetId = String(id);
-  try {
-    const rawDeleted = safeGetItem('courseMaterials_deleted') || '[]';
-    const deletedIds: string[] = JSON.parse(rawDeleted);
-    if (!deletedIds.includes(targetId)) {
-      deletedIds.push(targetId);
-      safeSetItem('courseMaterials_deleted', JSON.stringify(deletedIds.slice(-300)));
-    }
-  } catch (_) {}
+export const deleteCourseMaterialsBulk = async (ids: Array<string | number>, baseMaterials?: any[]) => {
+  return deleteCollectionItemsBulk('courseMaterials', ids, baseMaterials);
+};
 
-  const current = await getCourseMaterials();
-  const updated = current.filter(m => String(m.id) !== targetId);
-  await saveCourseMaterials(updated);
-
-  if (isFirebaseConfigured) {
-    try {
-      await deleteDoc(doc(db, 'courseMaterials', targetId));
-    } catch (_) {}
-  }
-  return updated;
+export const deleteCourseMaterial = async (id: string | number, baseMaterials?: any[]) => {
+  return deleteCollectionItemsBulk('courseMaterials', [id], baseMaterials);
 };
 
 export const getYoutubeLinks = async (): Promise<any[]> => {
@@ -2376,7 +2557,7 @@ export const getYoutubeLinks = async (): Promise<any[]> => {
   let deletedIds: string[] = [];
   try {
     const rawDeleted = safeGetItem('youtubeLinks_deleted');
-    if (rawDeleted) deletedIds = JSON.parse(rawDeleted);
+    if (rawDeleted) deletedIds = JSON.parse(rawDeleted).map((id: any) => String(id));
   } catch (_) {}
 
   let localLinks: any[] = [];
@@ -2387,6 +2568,17 @@ export const getYoutubeLinks = async (): Promise<any[]> => {
 
   let remoteLinks: any[] = [];
   if (isFirebaseConfigured) {
+    try {
+      const deletedSnap = await getDoc(doc(db, 'singletons', 'youtubeLinks_deleted'));
+      if (deletedSnap.exists() && Array.isArray(deletedSnap.data()?.data)) {
+        const remoteDeleted = deletedSnap.data().data.map((id: any) => String(id));
+        deletedIds = Array.from(new Set([...deletedIds, ...remoteDeleted])).slice(-2000);
+        try {
+          safeSetItem('youtubeLinks_deleted', JSON.stringify(deletedIds));
+        } catch (_) {}
+      }
+    } catch (_) {}
+
     try {
       const querySnapshot = await getDocs(collection(db, 'youtubeLinks'));
       if (!querySnapshot.empty) {
@@ -2402,15 +2594,16 @@ export const getYoutubeLinks = async (): Promise<any[]> => {
     } catch (_) {}
   }
 
+  const deletedSet = new Set(deletedIds.map(String));
   let combined = mergeArraysById(remoteLinks, localLinks);
-  if (deletedIds.length > 0) {
-    combined = combined.filter(m => !deletedIds.includes(String(m.id)));
+  if (deletedSet.size > 0) {
+    combined = combined.filter(m => m && !deletedSet.has(String(m.id)));
   }
 
   if (combined.length === 0) {
     const raw = await getData('youtubeLinks', []);
     if (Array.isArray(raw) && raw.length > 0) {
-      combined = raw.filter(m => !deletedIds.includes(String(m.id)));
+      combined = raw.filter(m => m && !deletedSet.has(String(m.id)));
     }
   }
 
@@ -2475,17 +2668,9 @@ export const addYoutubeLink = async (newLink: any): Promise<any[]> => {
 };
 
 export const saveYoutubeLinks = async (links: any) => {
-  const cleanList = Array.isArray(links) ? links : [];
+  const cleanList = filterOutDeletedItems('youtubeLinks', Array.isArray(links) ? links : []);
 
   try {
-    const rawDeleted = safeGetItem('youtubeLinks_deleted');
-    if (rawDeleted) {
-      const deletedIds: string[] = JSON.parse(rawDeleted);
-      const savedIds = cleanList.map(s => String(s.id));
-      const cleanedDeleted = deletedIds.filter(d => !savedIds.includes(d));
-      safeSetItem('youtubeLinks_deleted', JSON.stringify(cleanedDeleted));
-    }
-
     safeSetItem('youtubeLinks', JSON.stringify(cleanList));
     safeSetItem('youtubeLinks_lastSavedAt', String(Date.now()));
   } catch (e) {
@@ -2526,51 +2711,15 @@ export const saveYoutubeLinks = async (links: any) => {
   return cleanList;
 };
 
+export const deleteYoutubeLinksBulk = async (
+  ids: Array<string | number>,
+  baseLinks?: any[]
+): Promise<any[]> => {
+  return deleteCollectionItemsBulk('youtubeLinks', ids, baseLinks);
+};
+
 export const deleteYoutubeLink = async (id: string | number) => {
-  const targetId = String(id);
-
-  // 1. Delete directly from Firestore collection
-  if (isFirebaseConfigured) {
-    try {
-      await deleteDoc(doc(db, 'youtubeLinks', targetId));
-    } catch (e) {
-      console.warn("Firebase deleteDoc error for youtubeLink:", e);
-    }
-  }
-
-  // 2. Mark in deleted list
-  try {
-    const rawDeleted = safeGetItem('youtubeLinks_deleted') || '[]';
-    const deletedIds: string[] = JSON.parse(rawDeleted);
-    if (!deletedIds.includes(targetId)) {
-      deletedIds.push(targetId);
-      safeSetItem('youtubeLinks_deleted', JSON.stringify(deletedIds.slice(-300)));
-    }
-  } catch (_) {}
-
-  // 3. Update local cache & dispatch update
-  let currentLocal: any[] = [];
-  try {
-    const rawLocal = safeGetItem('youtubeLinks');
-    if (rawLocal) currentLocal = JSON.parse(rawLocal);
-  } catch (_) {}
-  const updated = currentLocal.filter(m => String(m.id) !== targetId);
-  try {
-    safeSetItem('youtubeLinks', JSON.stringify(updated));
-  } catch (_) {}
-  window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'youtubeLinks', data: updated } }));
-
-  // 4. Update singleton in Firestore
-  if (isFirebaseConfigured) {
-    try {
-      await setDoc(doc(db, 'singletons', 'youtubeLinks'), {
-        data: updated,
-        updatedAt: Date.now()
-      }, { merge: false });
-    } catch (_) {}
-  }
-
-  return updated;
+  return deleteCollectionItemsBulk('youtubeLinks', [id]);
 };
 
 export const getFees = () => getData('fees', []);
@@ -3304,13 +3453,20 @@ export const saveSubjects = async (subjects: any) => {
   return cleanList;
 };
 
-export const deleteSubject = async (id: string, name?: string) => {
+export const deleteSubject = async (id: string, name?: string, aliases?: string[]) => {
   const targetId = String(id || '').trim();
-  const targetName = String(name || '').trim().toLowerCase();
+  const targetNames = Array.from(
+    new Set(
+      [name, ...(Array.isArray(aliases) ? aliases : [])]
+        .map(v => String(v || '').trim().toLowerCase())
+        .filter(Boolean)
+    )
+  );
+  const targetNameSet = new Set(targetNames);
 
   // 1. Record in persistent deleted blacklist
   if (targetId) markSubjectDeleted(targetId);
-  if (targetName) markSubjectDeleted(targetName);
+  targetNames.forEach(t => markSubjectDeleted(t));
 
   // 2. Filter out from current subjects
   const current = await getSubjects();
@@ -3318,14 +3474,14 @@ export const deleteSubject = async (id: string, name?: string) => {
     const sId = String(s?.id || '').trim();
     const sName = String(s?.name || '').trim().toLowerCase();
     if (targetId && sId === targetId) return false;
-    if (targetName && sName === targetName) return false;
+    if (sName && targetNameSet.has(sName)) return false;
     return true;
   });
 
   // 3. Save clean list to storage and singleton
   await saveSubjects(updated);
 
-  // 4. Also clean up deleted subject from any Classes
+  // 4. Also clean up deleted subject (and aliases) from any Classes
   try {
     const rawClasses = await getData('classes', []);
     if (Array.isArray(rawClasses) && rawClasses.length > 0) {
@@ -3335,7 +3491,7 @@ export const deleteSubject = async (id: string, name?: string) => {
         const cSubs = Array.isArray(c.subjects) ? c.subjects : (c.subject ? [c.subject] : []);
         const filteredSubs = cSubs.filter((s: string) => {
           const sName = String(s || '').trim().toLowerCase();
-          return sName !== targetName && sName !== targetId;
+          return !targetNameSet.has(sName) && sName !== targetId.toLowerCase();
         });
         if (filteredSubs.length !== cSubs.length) {
           changed = true;
@@ -3358,12 +3514,12 @@ export const deleteSubject = async (id: string, name?: string) => {
       if (targetId) {
         deletePromises.push(deleteDoc(doc(db, 'subjects', targetId)).catch(() => {}));
       }
-      if (targetName) {
+      if (targetNameSet.size > 0) {
         const querySnapshot = await getDocs(collection(db, 'subjects'));
         querySnapshot.forEach(docSnap => {
           const data = docSnap.data();
           const docName = String(data?.name || '').trim().toLowerCase();
-          if (docName === targetName || docSnap.id === targetId) {
+          if (targetNameSet.has(docName) || (targetId && docSnap.id === targetId)) {
             deletePromises.push(deleteDoc(doc(db, 'subjects', docSnap.id)).catch(() => {}));
           }
         });
@@ -3565,7 +3721,12 @@ export const syncTermMarkEntryToExamMarks = async (entry: StudentTermMarkEntry) 
 };
 
 export const getWebPosts = () => getData('webPosts', []);
-export const saveWebPosts = (posts: any) => saveData('webPosts', posts);
+export const saveWebPosts = (posts: any) =>
+  saveData('webPosts', filterOutDeletedItems('webPosts', Array.isArray(posts) ? posts : []));
+export const deleteWebPostsBulk = async (ids: Array<string | number>, basePosts?: any[]) =>
+  deleteCollectionItemsBulk('webPosts', ids, basePosts);
+export const deleteWebPost = async (id: string | number, basePosts?: any[]) =>
+  deleteCollectionItemsBulk('webPosts', [id], basePosts);
 
 export const getExamSettings = () => getData('examSettings', []);
 export const saveExamSettings = (settings: any) => saveData('examSettings', settings);

@@ -4,9 +4,12 @@ import {
   getYoutubeLinks, 
   saveYoutubeLinks, 
   addYoutubeLink, 
-  deleteYoutubeLink, 
+  deleteYoutubeLink,
+  deleteYoutubeLinksBulk,
   getWebPosts, 
   saveWebPosts, 
+  deleteWebPost,
+  deleteWebPostsBulk,
   addNotification, 
   getSubjects, 
   saveSubjects, 
@@ -29,6 +32,78 @@ export default function Youtube() {
   const [viewType, setViewType] = useState<'grid' | 'list'>('grid');
   const [isNewFolder, setIsNewFolder] = useState(false);
   const [isNewSubject, setIsNewSubject] = useState(false);
+  const [isDeletingSubject, setIsDeletingSubject] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [pendingDeleteSubjects, setPendingDeleteSubjects] = useState<{
+    subjects: string[];
+    videoCount: number;
+    folderCount: number;
+    postCount: number;
+  } | null>(null);
+
+  const showStatus = (type: 'success' | 'error', text: string) => {
+    setStatusMessage({ type, text });
+    window.setTimeout(() => {
+      setStatusMessage((prev) => (prev?.text === text ? null : prev));
+    }, 4500);
+  };
+
+  const LITERATURE_ALIASES = [
+    "இலக்கிய நயம்",
+    "இலக்கிய நயம் (தரம் 11)",
+    "தமிழ் இலக்கிய நயம் (தரம் 11)",
+    "தமிழ் இலக்கிய நயம் 20 நாள் பாடநெறி",
+    "தமிழ் இலக்கிய நயம் 20 நாள்",
+    "இலக்கிய நயம் 20 நாள் பாடநெறி",
+    "இலக்கிய நயம் 20 நாள்",
+  ];
+
+  const consolidateSubjectLabel = (s: string): string => {
+    const raw = String(s || "").trim();
+    const lower = raw.toLowerCase().replace(/\s+/g, " ");
+    if (lower === "tamil") return "தமிழ்";
+    if (
+      LITERATURE_ALIASES.some((alias) => alias.toLowerCase() === lower) ||
+      lower.includes("இலக்கிய நயம் 20 நாள்")
+    ) {
+      return "தமிழ் இலக்கிய நயம்";
+    }
+    return raw;
+  };
+
+  const normalizeSubjectKey = (s: any): string =>
+    consolidateSubjectLabel(String(s || "")).toLowerCase().replace(/\s+/g, " ").trim();
+
+  const getSubjectAliases = (subjectName: string): string[] => {
+    const key = normalizeSubjectKey(subjectName);
+    const aliases = new Set<string>([String(subjectName || "").trim()]);
+    if (key === "தமிழ்") {
+      aliases.add("tamil");
+      aliases.add("தமிழ்");
+    }
+    if (key === normalizeSubjectKey("தமிழ் இலக்கிய நயம்")) {
+      aliases.add("தமிழ் இலக்கிய நயம்");
+      LITERATURE_ALIASES.forEach((a) => aliases.add(a));
+    }
+    dbSubjects.forEach((s: any) => {
+      if (s?.name && normalizeSubjectKey(s.name) === key) {
+        aliases.add(String(s.name).trim());
+      }
+    });
+    return Array.from(aliases).filter(Boolean);
+  };
+
+  const itemMatchesTargetSubjects = (item: any, targetKeys: Set<string>): boolean => {
+    if (!item || targetKeys.size === 0) return false;
+    const candidates: string[] = [];
+    if (item.subject) candidates.push(String(item.subject));
+    if (Array.isArray(item.subjects)) {
+      item.subjects.forEach((s: any) => {
+        if (s) candidates.push(String(s));
+      });
+    }
+    return candidates.some((c) => targetKeys.has(normalizeSubjectKey(c)));
+  };
 
   const getSubjectColorClasses = (subjectName: string) => {
     const themes: Record<string, { bg: string, text: string, border: string, dot: string, badge: string }> = {
@@ -97,48 +172,144 @@ export default function Youtube() {
           : isSameGrade(l.grade, selectedGrade);
         return l.folder === folderName && isCurrentGrade;
       });
-      for (const item of itemsToDelete) {
-        await deleteYoutubeLink(item.id);
-      }
-      const updatedLinks = links.filter(l => !itemsToDelete.some(it => it.id === l.id));
+      const updatedLinks = await deleteYoutubeLinksBulk(
+        itemsToDelete.map(it => it.id),
+        links
+      );
       setLinks(updatedLinks);
     } else {
-      const updatedPosts = webPosts.filter(p => {
+      const postsToDelete = webPosts.filter(p => {
         const isCurrentGrade = selectedGrade === "Public (All Students)" 
           ? (p.isPublic || String(p.grade).trim().toLowerCase() === 'public')
           : isSameGrade(p.grade, selectedGrade);
-        return !(p.folder === folderName && isCurrentGrade);
+        return p.folder === folderName && isCurrentGrade;
       });
+      const updatedPosts = await deleteWebPostsBulk(
+        postsToDelete.map(p => p.id),
+        webPosts
+      );
       setWebPosts(updatedPosts);
-      await saveWebPosts(updatedPosts);
     }
     setFormData(prev => prev.folder === folderName ? { ...prev, folder: '' } : prev);
-    alert("கோப்பு (Folder) வெற்றிகரமாக நீக்கப்பட்டது.");
+    showStatus('success', `"${folderName}" ஃபோல்டர் வெற்றிகரமாக நீக்கப்பட்டது.`);
   };
 
-  const handleDeleteSubject = async (subjectName: string) => {
-    if (!window.confirm(`இந்த பாடத்தை ("${subjectName}") மற்றும் அதிலுள்ள அனைத்து விபரங்களையும் நிச்சயமாக நீக்க வேண்டுமா?`)) return;
+  const openDeleteSubjectModal = (subjectsToDelete: string[]) => {
+    const cleanTargets = Array.from(
+      new Set(subjectsToDelete.map(s => String(s || "").trim()).filter(Boolean))
+    );
+    if (cleanTargets.length === 0) return;
 
-    if (activeTab === 'youtube') {
-      const itemsToDelete = links.filter(l => l.subject === subjectName || (Array.isArray(l.subjects) && l.subjects.includes(subjectName)));
-      for (const item of itemsToDelete) {
-        await deleteYoutubeLink(item.id);
+    const targetKeys = new Set<string>(cleanTargets.map(normalizeSubjectKey));
+    const matchingLinks = links.filter(l => itemMatchesTargetSubjects(l, targetKeys));
+    const matchingPosts = webPosts.filter(p => itemMatchesTargetSubjects(p, targetKeys));
+    const matchingFolders = new Set(
+      matchingLinks.map(l => `${l.grade || ''}::${l.folder || 'General'}`)
+    );
+
+    setPendingDeleteSubjects({
+      subjects: cleanTargets,
+      videoCount: matchingLinks.length,
+      folderCount: matchingFolders.size,
+      postCount: matchingPosts.length,
+    });
+  };
+
+  const confirmDeleteSubjects = async () => {
+    if (!pendingDeleteSubjects || isDeletingSubject) return;
+    setIsDeletingSubject(true);
+
+    try {
+      const targetSubjects = pendingDeleteSubjects.subjects;
+      const targetKeys = new Set<string>(targetSubjects.map(normalizeSubjectKey));
+
+      // 1. Fetch fresh YouTube links and Web Posts so nothing across grades/folders is missed
+      const [remoteLinks, remotePosts] = await Promise.all([
+        getYoutubeLinks(),
+        getWebPosts(),
+      ]);
+
+      const mergedLinksMap = new Map<string, any>();
+      [...links, ...(Array.isArray(remoteLinks) ? remoteLinks : [])].forEach(item => {
+        if (item?.id !== undefined) mergedLinksMap.set(String(item.id), item);
+      });
+      const allLinks = Array.from(mergedLinksMap.values());
+
+      const linkIdsToDelete = allLinks
+        .filter(l => itemMatchesTargetSubjects(l, targetKeys))
+        .map(l => l.id);
+
+      // 2. Atomically delete all matching YouTube links (and their Firestore docs & folders)
+      if (linkIdsToDelete.length > 0) {
+        const remainingLinks = await deleteYoutubeLinksBulk(linkIdsToDelete, allLinks);
+        setLinks(remainingLinks);
+      } else {
+        setLinks(allLinks);
       }
-      const updatedLinks = links.filter(l => !itemsToDelete.some(it => it.id === l.id));
-      setLinks(updatedLinks);
-    } else {
-      const updatedPosts = webPosts.filter(p => p.subject !== subjectName && (!Array.isArray(p.subjects) || !p.subjects.includes(subjectName)));
-      setWebPosts(updatedPosts);
-      await saveWebPosts(updatedPosts);
+
+      // 3. Also delete all matching Web Posts tied to the deleted subject(s)
+      const mergedPostsMap = new Map<string, any>();
+      [...webPosts, ...(Array.isArray(remotePosts) ? remotePosts : [])].forEach(item => {
+        if (item?.id !== undefined) mergedPostsMap.set(String(item.id), item);
+      });
+      const allPosts = Array.from(mergedPostsMap.values());
+      const postIdsToDelete = allPosts
+        .filter(p => itemMatchesTargetSubjects(p, targetKeys))
+        .map(p => p.id);
+      if (postIdsToDelete.length > 0) {
+        const remainingPosts = await deleteWebPostsBulk(postIdsToDelete, allPosts);
+        setWebPosts(remainingPosts);
+      } else {
+        setWebPosts(allPosts);
+      }
+
+      // 4. Delete the subject(s) and all known aliases from subjects & classes collections
+      let latestSubjects = dbSubjects;
+      for (const subName of targetSubjects) {
+        const aliases = getSubjectAliases(subName);
+        const subKey = normalizeSubjectKey(subName);
+        const matchingSubRecords = latestSubjects.filter(
+          (s: any) => s?.name && normalizeSubjectKey(s.name) === subKey
+        );
+        if (matchingSubRecords.length > 0) {
+          for (const rec of matchingSubRecords) {
+            latestSubjects = await deleteSubject(rec?.id || '', rec?.name || subName, aliases);
+          }
+        } else {
+          latestSubjects = await deleteSubject('', subName, aliases);
+        }
+      }
+      setDbSubjects(latestSubjects);
+
+      const refreshedClasses = await getClasses();
+      setDbClasses(Array.isArray(refreshedClasses) ? refreshedClasses : []);
+
+      // 5. Reset UI selections & filters
+      setFormData(prev => ({
+        ...prev,
+        subject: '',
+        subjects: [],
+        folder: '',
+      }));
+      setExpandedFolders({});
+      if (
+        selectedAdminSubject !== "All" &&
+        targetKeys.has(normalizeSubjectKey(selectedAdminSubject))
+      ) {
+        setSelectedAdminSubject("All");
+      }
+
+      setPendingDeleteSubjects(null);
+      showStatus(
+        'success',
+        `"${targetSubjects.join(', ')}" பாடம் மற்றும் அதிலுள்ள ${linkIdsToDelete.length} YouTube வீடியோக்கள், அனைத்து ஃபோல்டர்களும் முழுமையாக நீக்கப்பட்டன.`
+      );
+    } catch (err: any) {
+      console.error("Failed to delete subject and its contents:", err);
+      showStatus('error', err?.message || "பாடத்தை நீக்கும்போது பிழை ஏற்பட்டது. மீண்டும் முயற்சிக்கவும்.");
+    } finally {
+      setIsDeletingSubject(false);
     }
-
-    const cleanSubName = String(subjectName || "").trim().toLowerCase();
-    const subjectItem = dbSubjects.find(s => String(s?.name || "").trim().toLowerCase() === cleanSubName);
-    const updatedDbSubjects = await deleteSubject(subjectItem?.id || '', subjectName);
-    setDbSubjects(updatedDbSubjects);
-
-    setFormData(prev => ({ ...prev, subject: '', subjects: [] }));
-    alert("பாடம் நீக்கப்பட்டது.");
   };
 
   const [formData, setFormData] = useState({
@@ -250,22 +421,7 @@ export default function Youtube() {
     ]));
 
     // Consolidate redundant literature variants into "தமிழ் இலக்கிய நயம்"
-    const consolidated = Array.from(new Set(combined.map(s => {
-      const lower = s.toLowerCase().trim();
-      if (
-        lower === "இலக்கிய நயம்" ||
-        lower === "இலக்கிய நயம் (தரம் 11)" ||
-        lower === "தமிழ் இலக்கிய நயம் (தரம் 11)" ||
-        lower === "தமிழ் இலக்கிய நயம் 20 நாள் பாடநெறி" ||
-        lower === "தமிழ் இலக்கிய நயம் 20 நாள்" ||
-        lower === "இலக்கிய நயம் 20 நாள் பாடநெறி" ||
-        lower === "இலக்கிய நயம் 20 நாள்" ||
-        lower.includes("இலக்கிய நயம் 20 நாள்")
-      ) {
-        return "தமிழ் இலக்கிய நயம்";
-      }
-      return s;
-    }))).sort();
+    const consolidated = Array.from(new Set(combined.map(consolidateSubjectLabel))).sort();
 
     return consolidated;
   };
@@ -394,9 +550,8 @@ export default function Youtube() {
         const updatedLinks = await deleteYoutubeLink(id);
         setLinks(updatedLinks);
       } else {
-        const updatedPosts = webPosts.filter(p => p.id !== id);
+        const updatedPosts = await deleteWebPost(id, webPosts);
         setWebPosts(updatedPosts);
-        await saveWebPosts(updatedPosts);
       }
     }
   };
@@ -535,6 +690,24 @@ export default function Youtube() {
 
     return (
       <div className="max-w-7xl mx-auto p-4 space-y-6">
+        {statusMessage && (
+          <div
+            className={`rounded-2xl border px-4 py-3 text-sm font-bold flex items-center justify-between gap-3 ${
+              statusMessage.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-rose-50 border-rose-200 text-rose-800'
+            }`}
+          >
+            <span>{statusMessage.text}</span>
+            <button
+              type="button"
+              onClick={() => setStatusMessage(null)}
+              className="text-xs font-black underline shrink-0 cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+        )}
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between bg-white p-6 rounded-2xl shadow-sm border border-gray-100 gap-4">
           <div className="flex items-center gap-4">
@@ -706,15 +879,24 @@ export default function Youtube() {
                       ))}
                     </select>
                   )}
-                  {formData.subject && !isNewSubject && (
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteSubject(formData.subject)}
-                      className="mt-2 text-[10px] text-red-600 hover:text-red-800 flex items-center gap-1 font-bold bg-red-50 hover:bg-red-100 px-2 py-1 rounded transition-colors"
-                    >
-                      <Trash2 size={12} /> இந்த பாடத்தை (Subject) நீக்கு
-                    </button>
-                  )}
+                  {(formData.subjects.length > 0 || formData.subject) && !isNewSubject && (() => {
+                    const selectedForDelete = formData.subjects.length > 0 ? formData.subjects : [formData.subject];
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => openDeleteSubjectModal(selectedForDelete)}
+                        disabled={isDeletingSubject}
+                        className="mt-2 w-full text-[11px] text-red-700 hover:text-red-900 flex items-center justify-center gap-1.5 font-bold bg-red-50 hover:bg-red-100 border border-red-200 px-3 py-2 rounded-xl transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        <Trash2 size={13} />
+                        <span>
+                          {selectedForDelete.length === 1
+                            ? `இந்த பாடத்தை நீக்கு ("${selectedForDelete[0]}") & அனைத்து லிங்குகளும்`
+                            : `தேர்வுசெய்த ${selectedForDelete.length} பாடங்களையும் அனைத்து லிங்குகளையும் நீக்கு`}
+                        </span>
+                      </button>
+                    );
+                  })()}
                 </div>
                 <div>
                   <div className="flex justify-between items-center mb-1">
@@ -1241,6 +1423,62 @@ export default function Youtube() {
             )}
           </div>
         </div>
+
+        {/* In-Page Confirmation Modal for Deleting Subject + All YouTube Links/Folders */}
+        {pendingDeleteSubjects && (
+          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-md w-full p-6 space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                  <Trash2 size={22} />
+                </div>
+                <div>
+                  <h3 className="text-lg font-black text-slate-900">
+                    பாடத்தை முழுமையாக நீக்கவா?
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    தனித்தனியாக ஃபோல்டர்களை நீக்கத் தேவையில்லை — கீழே உள்ள அனைத்தும் ஒன்றாக நீக்கப்படும்.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-red-50 border border-red-200 p-4 space-y-2 text-xs text-red-900">
+                <p className="font-bold">
+                  பாடம்: {pendingDeleteSubjects.subjects.join(", ")}
+                </p>
+                <ul className="space-y-1 font-medium text-red-800">
+                  <li>• {pendingDeleteSubjects.videoCount} YouTube வீடியோ லிங்குகள்</li>
+                  <li>• {pendingDeleteSubjects.folderCount} ஃபோல்டர்கள் (அனைத்து தரங்களிலும்)</li>
+                  <li>• {pendingDeleteSubjects.postCount} Web Posts</li>
+                </ul>
+              </div>
+
+              <p className="text-[11px] text-slate-500 font-medium">
+                இந்த செயல் நிரந்தரமானது; நீக்கிய பின் திரும்பப் பெற இயலாது.
+              </p>
+
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={isDeletingSubject}
+                  onClick={() => setPendingDeleteSubjects(null)}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  ரத்து செய் (Cancel)
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeletingSubject}
+                  onClick={confirmDeleteSubjects}
+                  className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold transition-colors cursor-pointer disabled:opacity-60 flex items-center justify-center gap-1.5"
+                >
+                  <Trash2 size={15} />
+                  {isDeletingSubject ? "நீக்கப்படுகிறது..." : "முழுமையாக நீக்கு"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

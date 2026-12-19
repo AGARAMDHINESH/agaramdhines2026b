@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { getCourseMaterials, saveCourseMaterials, getClasses, getStaffs, getSubjects, saveSubjects, mergeArraysById } from '../../lib/db';
+import { getCourseMaterials, saveCourseMaterials, deleteCourseMaterial, getClasses, getStaffs, getSubjects, saveSubjects, mergeArraysById } from '../../lib/db';
 import { 
   GRADES_LIST, GRADE_COLOR_CONFIG, normalizeGradeString, doesItemMatchGrade 
 } from '../../components/RecordingSection';
@@ -363,9 +363,8 @@ export default function CourseMaterials() {
     if (window.confirm("Are you sure you want to delete this course material?")) {
       const freshDbMaterials = await getCourseMaterials();
       const base = mergeArraysById(freshDbMaterials, materials);
-      const updatedMaterials = base.filter(m => m.id !== id);
+      const updatedMaterials = await deleteCourseMaterial(id, base);
       setMaterials(updatedMaterials);
-      await saveCourseMaterials(updatedMaterials);
       alert("Deleted Successfully from Database");
     }
   };
