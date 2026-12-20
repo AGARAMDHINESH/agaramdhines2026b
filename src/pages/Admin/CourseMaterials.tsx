@@ -5,6 +5,11 @@ import {
 } from '../../components/RecordingSection';
 import { BookOpen, Plus, Trash2, ArrowLeft, ExternalLink, ChevronDown, LayoutGrid, Folder, Globe, Save, Edit3, FileText, Download, Check, RefreshCw, Search, Star, Sparkles, Filter, Layers, GraduationCap, UploadCloud, Link2, Youtube, CheckCircle2 } from 'lucide-react';
 import { uploadFileToFirebaseStorage } from '../../lib/firebase';
+import {
+  getStableCreatedTime,
+  compareLessonsByNumberAndCreatedDate,
+  compareFoldersByNumberAndCreatedDate,
+} from '../../lib/lessonOrder';
 
 const GRADES = [
   "தரம் 01", "தரம் 02", "தரம் 03", "தரம் 04", "தரம் 05", 
@@ -303,9 +308,19 @@ export default function CourseMaterials() {
         for (const g of selectedGrades) {
           for (const s of selectedSubjects) {
             if (isFirst) {
-              updatedMaterials = updatedMaterials.map(m => 
-                m.id === editingId ? { ...m, grade: g, subject: s, title: formData.title, link: formData.link } : m
-              );
+              updatedMaterials = updatedMaterials.map(m => {
+                if (m.id !== editingId) return m;
+                const lockedCreatedAt = getStableCreatedTime(m) || m.createdAt || Date.now();
+                return {
+                  ...m,
+                  grade: g,
+                  subject: s,
+                  title: formData.title,
+                  link: formData.link,
+                  createdAt: m.createdAt || lockedCreatedAt,
+                  updatedAt: Date.now()
+                };
+              });
               isFirst = false;
             } else {
               updatedMaterials.push({
@@ -322,20 +337,22 @@ export default function CourseMaterials() {
         setEditingId(null);
       } else {
         let count = 0;
+        const baseNow = Date.now();
         const newItems: any[] = [];
         for (const g of selectedGrades) {
           for (const s of selectedSubjects) {
+            const ts = baseNow + count++;
             newItems.push({
-              id: (Date.now() + count++).toString() + Math.random().toString().slice(2, 5),
+              id: ts.toString() + Math.random().toString().slice(2, 5),
               grade: g,
               subject: s,
               title: formData.title,
               link: formData.link,
-              createdAt: Date.now()
+              createdAt: ts
             });
           }
         }
-        updatedMaterials = [...newItems, ...updatedMaterials];
+        updatedMaterials = [...updatedMaterials, ...newItems];
       }
 
       setMaterials(updatedMaterials);
@@ -950,7 +967,9 @@ export default function CourseMaterials() {
                   if (pA !== -1 && pB !== -1) return pA - pB;
                   if (pA !== -1) return -1;
                   if (pB !== -1) return 1;
-                  return 0;
+                  const itemsA = allGradeMaterials.filter(m => categorizeMaterial(m).id === a.id);
+                  const itemsB = allGradeMaterials.filter(m => categorizeMaterial(m).id === b.id);
+                  return compareFoldersByNumberAndCreatedDate(a.name, itemsA, b.name, itemsB);
                 })
               ];
 
@@ -960,12 +979,14 @@ export default function CourseMaterials() {
                 return categorizeMaterial(m).id === selectedCourseCategory;
               });
 
-              // Search query filtering
-              const gradeMaterials = filteredByCat.filter(m => {
-                if (!librarySearch.trim()) return true;
-                const q = librarySearch.toLowerCase();
-                return m.title?.toLowerCase().includes(q) || m.subject?.toLowerCase().includes(q);
-              });
+              // Search query filtering + stable number & creation-date sorting
+              const gradeMaterials = filteredByCat
+                .filter(m => {
+                  if (!librarySearch.trim()) return true;
+                  const q = librarySearch.toLowerCase();
+                  return m.title?.toLowerCase().includes(q) || m.subject?.toLowerCase().includes(q);
+                })
+                .sort(compareLessonsByNumberAndCreatedDate);
 
               const activeCategoryObj = categoriesList.find(c => c.id === selectedCourseCategory);
 
@@ -1145,8 +1166,20 @@ export default function CourseMaterials() {
                     /* Display grouped sections if 'all' is selected and multiple categories exist */
                     selectedCourseCategory === 'all' && !librarySearch.trim() && categoryMap.size > 1 ? (
                       <div className="space-y-8">
-                        {Array.from(categoryMap.values()).map((cat) => {
-                          const itemsInCat = allGradeMaterials.filter(m => categorizeMaterial(m).id === cat.id);
+                        {Array.from(categoryMap.values()).sort((a, b) => {
+                          const priority = ['course_30_days', 'course_qna', 'course_literature', 'subject_tamil'];
+                          const pA = priority.indexOf(a.id);
+                          const pB = priority.indexOf(b.id);
+                          if (pA !== -1 && pB !== -1) return pA - pB;
+                          if (pA !== -1) return -1;
+                          if (pB !== -1) return 1;
+                          const itemsA = allGradeMaterials.filter(m => categorizeMaterial(m).id === a.id);
+                          const itemsB = allGradeMaterials.filter(m => categorizeMaterial(m).id === b.id);
+                          return compareFoldersByNumberAndCreatedDate(a.name, itemsA, b.name, itemsB);
+                        }).map((cat) => {
+                          const itemsInCat = allGradeMaterials
+                            .filter(m => categorizeMaterial(m).id === cat.id)
+                            .sort(compareLessonsByNumberAndCreatedDate);
                           if (itemsInCat.length === 0) return null;
 
                           return (
@@ -1235,8 +1268,13 @@ export default function CourseMaterials() {
                                           </button>
                                         </div>
 
-                                        <span className="text-[10px] font-mono text-slate-400">
-                                          ID: {material.id?.slice(-6) || 'Item'}
+                                        <span className="text-[10px] font-bold text-slate-400">
+                                          {(() => {
+                                            const createdTs = getStableCreatedTime(material);
+                                            return createdTs > 0
+                                              ? new Date(createdTs).toLocaleDateString()
+                                              : `ID: ${material.id?.slice(-6) || 'Item'}`;
+                                          })()}
                                         </span>
                                       </div>
                                     </div>
@@ -1312,8 +1350,13 @@ export default function CourseMaterials() {
                                   </button>
                                 </div>
 
-                                <span className="text-[10px] font-mono text-slate-400">
-                                  ID: {material.id?.slice(-6) || 'Item'}
+                                <span className="text-[10px] font-bold text-slate-400">
+                                  {(() => {
+                                    const createdTs = getStableCreatedTime(material);
+                                    return createdTs > 0
+                                      ? new Date(createdTs).toLocaleDateString()
+                                      : `ID: ${material.id?.slice(-6) || 'Item'}`;
+                                  })()}
                                 </span>
                               </div>
                             </div>

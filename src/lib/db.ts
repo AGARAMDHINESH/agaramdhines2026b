@@ -2631,11 +2631,14 @@ export const addYoutubeLink = async (newLink: any): Promise<any[]> => {
   if (!newLink) return await getYoutubeLinks();
   
   const linkId = String(newLink.id || Date.now());
+  const nowIso = new Date().toISOString();
+  const initialCreatedAt = newLink.createdAt || newLink.date || nowIso;
   const preparedLink = {
     ...newLink,
     id: linkId,
-    updatedAt: newLink.updatedAt || new Date().toISOString(),
-    date: newLink.date || new Date().toISOString()
+    createdAt: initialCreatedAt,
+    date: newLink.date || initialCreatedAt,
+    updatedAt: newLink.updatedAt || nowIso
   };
 
   // 1. Immediately write directly to individual Firestore document in collection 'youtubeLinks'

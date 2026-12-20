@@ -18,6 +18,13 @@ import {
   saveClasses 
 } from '../../lib/db';
 import { getCanonicalSubjectCategory } from '../../components/RecordingSection';
+import {
+  getStableCreatedTime,
+  getFolderStableCreatedTime,
+  compareLessonsByNumberAndCreatedDate,
+  compareFoldersByNumberAndCreatedDate,
+  sortFolderNamesByNumberAndCreatedDate,
+} from '../../lib/lessonOrder';
 
 export default function Youtube() {
   const [activeTab, setActiveTab] = useState<'youtube' | 'webposts'>('youtube');
@@ -131,15 +138,53 @@ export default function Youtube() {
     setEditFormData({ ...item });
   };
 
+  const resolveFolderCreatedAt = (items: any[], folderName: string, grade: string, isPublic: boolean, fallbackIso: string): string => {
+    const matching = items.filter(it => {
+      if (!it || String(it.folder || '').trim() !== String(folderName || '').trim()) return false;
+      return isPublic
+        ? (it.isPublic || String(it.grade || '').trim().toLowerCase() === 'public')
+        : isSameGrade(it.grade, grade);
+    });
+    const earliest = getFolderStableCreatedTime(matching);
+    return earliest > 0 ? new Date(earliest).toISOString() : fallbackIso;
+  };
+
   const handleSaveEdit = async () => {
     if (!editFormData) return;
+    const nowIso = new Date().toISOString();
 
     if (activeTab === 'youtube') {
-      const updatedLinks = links.map(l => l.id === editingId ? editFormData : l);
+      const original = links.find(l => l.id === editingId);
+      const lockedCreatedAt = original?.createdAt || original?.date || editFormData.createdAt || editFormData.date || nowIso;
+      const folderChanged = String(original?.folder || '').trim() !== String(editFormData.folder || '').trim();
+      const lockedFolderCreatedAt = folderChanged
+        ? resolveFolderCreatedAt(links.filter(l => l.id !== editingId), editFormData.folder, editFormData.grade, !!editFormData.isPublic, nowIso)
+        : (original?.folderCreatedAt || resolveFolderCreatedAt(links, editFormData.folder, editFormData.grade, !!editFormData.isPublic, lockedCreatedAt));
+      const preserved = {
+        ...editFormData,
+        createdAt: lockedCreatedAt,
+        date: original?.date || editFormData.date || lockedCreatedAt,
+        folderCreatedAt: lockedFolderCreatedAt,
+        updatedAt: nowIso,
+      };
+      const updatedLinks = links.map(l => l.id === editingId ? preserved : l);
       setLinks(updatedLinks);
       await saveYoutubeLinks(updatedLinks);
     } else {
-      const updatedPosts = webPosts.map(p => p.id === editingId ? editFormData : p);
+      const original = webPosts.find(p => p.id === editingId);
+      const lockedCreatedAt = original?.createdAt || original?.date || editFormData.createdAt || editFormData.date || nowIso;
+      const folderChanged = String(original?.folder || '').trim() !== String(editFormData.folder || '').trim();
+      const lockedFolderCreatedAt = folderChanged
+        ? resolveFolderCreatedAt(webPosts.filter(p => p.id !== editingId), editFormData.folder, editFormData.grade, !!editFormData.isPublic, nowIso)
+        : (original?.folderCreatedAt || resolveFolderCreatedAt(webPosts, editFormData.folder, editFormData.grade, !!editFormData.isPublic, lockedCreatedAt));
+      const preserved = {
+        ...editFormData,
+        createdAt: lockedCreatedAt,
+        date: original?.date || editFormData.date || lockedCreatedAt,
+        folderCreatedAt: lockedFolderCreatedAt,
+        updatedAt: nowIso,
+      };
+      const updatedPosts = webPosts.map(p => p.id === editingId ? preserved : p);
       setWebPosts(updatedPosts);
       await saveWebPosts(updatedPosts);
     }
@@ -149,7 +194,16 @@ export default function Youtube() {
   };
 
   const togglePublicStatus = async (item: any) => {
-    const updatedItem = { ...item, isPublic: !item.isPublic, grade: !item.isPublic ? "Public" : (selectedGrade === "Public (All Students)" ? "தரம் 01" : selectedGrade) };
+    const lockedCreatedAt = item.createdAt || item.date || new Date().toISOString();
+    const updatedItem = {
+      ...item,
+      isPublic: !item.isPublic,
+      grade: !item.isPublic ? "Public" : (selectedGrade === "Public (All Students)" ? "தரம் 01" : selectedGrade),
+      createdAt: lockedCreatedAt,
+      date: item.date || lockedCreatedAt,
+      folderCreatedAt: item.folderCreatedAt || lockedCreatedAt,
+      updatedAt: new Date().toISOString(),
+    };
     
     if (activeTab === 'youtube') {
       const updatedLinks = links.map(l => l.id === item.id ? updatedItem : l);
@@ -428,18 +482,18 @@ export default function Youtube() {
 
   const subjectOptions = getGradeSubjectOptions();
 
-  // Get unique folders relative to active tab and selected grade
-  const tabFolders = Array.from(new Set(
-    (activeTab === 'youtube' ? links : webPosts)
-      .filter(item => {
-        if (!item) return false;
-        if (selectedGrade === "Public (All Students)") {
-          return item.isPublic || String(item.grade).trim().toLowerCase() === 'public';
-        }
-        return isSameGrade(item.grade, selectedGrade);
-      })
-      .map(item => item.folder)
-  )).filter((f): f is string => !!f).sort();
+  // Get unique folders relative to active tab and selected grade, sorted by number & locked creation date
+  const tabGradeItems = (activeTab === 'youtube' ? links : webPosts).filter(item => {
+    if (!item) return false;
+    if (selectedGrade === "Public (All Students)") {
+      return item.isPublic || String(item.grade).trim().toLowerCase() === 'public';
+    }
+    return isSameGrade(item.grade, selectedGrade);
+  });
+  const tabFolders = sortFolderNamesByNumberAndCreatedDate(
+    Array.from(new Set(tabGradeItems.map(item => item.folder))).filter((f): f is string => !!f),
+    tabGradeItems
+  );
 
   const handleAddEntry = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -476,16 +530,22 @@ export default function Youtube() {
       }
 
       const activeSubjects = finalSubjects;
+      const nowIso = new Date().toISOString();
+      const targetGrade = selectedGrade === "Public (All Students)" ? "Public" : selectedGrade;
+      const targetIsPublic = selectedGrade === "Public (All Students)";
+      const lockedFolderCreatedAt = resolveFolderCreatedAt(links, formData.folder, targetGrade, targetIsPublic, nowIso);
       const newLink = { 
         id: Date.now().toString(), 
-        grade: selectedGrade === "Public (All Students)" ? "Public" : selectedGrade,
-        isPublic: selectedGrade === "Public (All Students)",
+        grade: targetGrade,
+        isPublic: targetIsPublic,
         subject: activeSubjects[0] || "",
         subjects: activeSubjects,
         folder: formData.folder,
+        folderCreatedAt: lockedFolderCreatedAt,
         title: formData.title,
         link: formData.link,
-        date: new Date().toISOString()
+        createdAt: nowIso,
+        date: nowIso
       };
       
       // Directly persist to database & Firestore collection
@@ -509,18 +569,24 @@ export default function Youtube() {
       }
 
       const activeSubjects = finalSubjects;
+      const nowIso = new Date().toISOString();
+      const targetGrade = selectedGrade === "Public (All Students)" ? "Public" : selectedGrade;
+      const targetIsPublic = selectedGrade === "Public (All Students)";
+      const lockedFolderCreatedAt = resolveFolderCreatedAt(webPosts, formData.folder, targetGrade, targetIsPublic, nowIso);
       const newPost = {
         id: Date.now().toString(),
-        grade: selectedGrade === "Public (All Students)" ? "Public" : selectedGrade,
-        isPublic: selectedGrade === "Public (All Students)",
+        grade: targetGrade,
+        isPublic: targetIsPublic,
         subject: activeSubjects[0] || "",
         subjects: activeSubjects,
         folder: formData.folder,
+        folderCreatedAt: lockedFolderCreatedAt,
         title: formData.title,
         content: formData.content,
         link: formData.link,
         imageUrl: formData.imageUrl,
-        date: new Date().toISOString()
+        createdAt: nowIso,
+        date: nowIso
       };
 
       const updatedPosts = [...webPosts, newPost];
@@ -1019,7 +1085,7 @@ export default function Youtube() {
                 </div>
               ) : (
                 Object.keys(folders).sort((a, b) => {
-                  return getMaxElementTime(folders[b]) - getMaxElementTime(folders[a]);
+                  return compareFoldersByNumberAndCreatedDate(a, folders[a], b, folders[b]);
                 }).map(folderName => {
                   const isExpanded = expandedFolders[folderName];
                   const folderColor = getFolderColor(folderName);
@@ -1035,11 +1101,11 @@ export default function Youtube() {
                           </div>
                           <div>
                             {(() => {
-                              const maxTime = getMaxElementTime(folders[folderName]);
-                              return maxTime > 0 ? (
+                              const createdTime = getFolderStableCreatedTime(folders[folderName]);
+                              return createdTime > 0 ? (
                                 <p className="text-slate-500 text-[10px] font-bold mb-1 flex items-center gap-1">
-                                  <span>கடைசியாக கூட்டப்பட்டது:</span>
-                                  <span>{formatSafeDate(maxTime)} {formatSafeTimeString(maxTime, { hour: '2-digit', minute: '2-digit' })}</span>
+                                  <span>உருவாக்கப்பட்ட திகதி:</span>
+                                  <span>{formatSafeDate(createdTime)} {formatSafeTimeString(createdTime, { hour: '2-digit', minute: '2-digit' })}</span>
                                 </p>
                               ) : null;
                             })()}
@@ -1068,9 +1134,7 @@ export default function Youtube() {
 
                       {isExpanded && (
                         <div className="p-6 pt-2 grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50/30">
-                          {[...folders[folderName]].sort((a, b) => {
-                            return getElementTime(b) - getElementTime(a);
-                          }).map(link => {
+                          {[...folders[folderName]].sort(compareLessonsByNumberAndCreatedDate).map(link => {
                             const videoId = extractVideoId(link.link);
                             const thumbnailUrl = videoId ? `https://img.youtube.com/vi/${videoId}/mqdefault.jpg` : 'https://images.unsplash.com/photo-1611162617474-5b21e879e113?w=800&q=80';
                             return (
@@ -1171,11 +1235,14 @@ export default function Youtube() {
                                         {link.isPublic ? 'Public' : 'Private'}
                                       </button>
                                     </div>
-                                    {link.date && parseSafeDate(link.date) && (
-                                      <div className="text-[10px] font-bold text-slate-500 mt-2">
-                                        {formatSafeDate(link.date)} {formatSafeTimeString(link.date, { hour: '2-digit', minute: '2-digit' })}
-                                      </div>
-                                    )}
+                                    {(() => {
+                                      const createdTs = getStableCreatedTime(link);
+                                      return createdTs > 0 ? (
+                                        <div className="text-[10px] font-bold text-slate-500 mt-2">
+                                          {formatSafeDate(createdTs)} {formatSafeTimeString(createdTs, { hour: '2-digit', minute: '2-digit' })}
+                                        </div>
+                                      ) : null;
+                                    })()}
                                     <h4 className="font-bold text-gray-900 mt-1 line-clamp-2">{link.title}</h4>
                                     <div className="mt-4 flex justify-between items-center">
                                        <div className="flex gap-1">
@@ -1214,18 +1281,18 @@ export default function Youtube() {
                   }
 
                   return Object.keys(postFolders).sort((a, b) => {
-                    return getMaxElementTime(postFolders[b]) - getMaxElementTime(postFolders[a]);
+                    return compareFoldersByNumberAndCreatedDate(a, postFolders[a], b, postFolders[b]);
                   }).map(folderName => {
-                    const maxTime = getMaxElementTime(postFolders[folderName]);
+                    const createdTime = getFolderStableCreatedTime(postFolders[folderName]);
                     return (
                       <div key={folderName} className="space-y-4">
                         <div className="flex items-center justify-between border-b pb-2 text-indigo-900">
                           <div className="flex items-center gap-2">
                             <Folder size={20} className="text-indigo-600" />
                             <div>
-                              {maxTime > 0 && (
+                              {createdTime > 0 && (
                                 <p className="text-[10px] text-slate-500 font-bold uppercase mb-1">
-                                  கடைசியாக கூட்டப்பட்டது: {formatSafeDate(maxTime)} {formatSafeTimeString(maxTime, { hour: '2-digit', minute: '2-digit' })}
+                                  உருவாக்கப்பட்ட திகதி: {formatSafeDate(createdTime)} {formatSafeTimeString(createdTime, { hour: '2-digit', minute: '2-digit' })}
                                 </p>
                               )}
                               <h3 className="text-lg font-black uppercase tracking-wider">{folderName}</h3>
@@ -1241,9 +1308,7 @@ export default function Youtube() {
                           </button>
                         </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        {[...postFolders[folderName]].sort((a, b) => {
-                          return getElementTime(b) - getElementTime(a);
-                        }).map(post => (
+                        {[...postFolders[folderName]].sort(compareLessonsByNumberAndCreatedDate).map(post => (
                           <div key={post.id} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 hover:shadow-md transition-all group">
                             {editingId === post.id ? (
                                <div className="space-y-4 bg-slate-50 p-5 rounded-2xl border border-slate-100">
@@ -1355,11 +1420,14 @@ export default function Youtube() {
                                </div>
                             ) : (
                                <>
-                                 {post.date && parseSafeDate(post.date) && (
-                                   <div className="text-[11px] font-bold text-slate-500 mb-2">
-                                     {formatSafeDate(post.date)} {formatSafeTimeString(post.date, { hour: '2-digit', minute: '2-digit' })}
-                                   </div>
-                                 )}
+                                 {(() => {
+                                   const createdTs = getStableCreatedTime(post);
+                                   return createdTs > 0 ? (
+                                     <div className="text-[11px] font-bold text-slate-500 mb-2">
+                                       {formatSafeDate(createdTs)} {formatSafeTimeString(createdTs, { hour: '2-digit', minute: '2-digit' })}
+                                     </div>
+                                   ) : null;
+                                 })()}
                                 <div className="flex justify-between items-start mb-4">
                                   <div className="flex items-center gap-2">
                                      <span className="text-[10px] font-black uppercase text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded tracking-widest">

@@ -81358,7 +81358,7 @@ function stripGameAnswerKeysForStudent(game, sessionSeed = "live") {
 var router = import_express.default.Router();
 var FIREBASE_PROJECT_ID = "agaram-dhines-online-academy";
 var FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents`;
-var TOKEN_SECRET = process.env.EDU_GAMES_SECRET || process.env.GEMINI_API_KEY || "agaram-dhines-edu-games-hmac-secret-2026-isolated";
+var TOKEN_SECRET = process.env.EDU_GAMES_SECRET || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GEMINI_API_KEY || "agaram-dhines-edu-games-hmac-secret-2026-isolated";
 var STORE_FILE = process.env.VERCEL ? import_path.default.join("/tmp", "edu-games-store.json") : import_path.default.join(process.cwd(), "tmp", "edu-games-store.json");
 var COLLECTIONS = {
   schools: "eduGamesSchools",
@@ -83924,10 +83924,10 @@ ${cleanVideoNotes}` : ""
 ${cleanText.slice(0, 4e4)}`
       });
     }
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GEMINI_API_KEY;
     if (!apiKey) {
       return res.status(503).json({
-        error: "\u0BB5\u0BBF\u0BB3\u0BC8\u0BAF\u0BBE\u0B9F\u0BCD\u0B9F\u0BC1 \u0B89\u0BB0\u0BC1\u0BB5\u0BBE\u0B95\u0BCD\u0B95\u0B9A\u0BCD \u0B9A\u0BC7\u0BB5\u0BC8 \u0BA4\u0BB1\u0BCD\u0BAA\u0BCB\u0BA4\u0BC1 \u0BA4\u0BAF\u0BBE\u0BB0\u0BBE\u0B95 \u0B87\u0BB2\u0BCD\u0BB2\u0BC8. \u0BA8\u0BBF\u0BB0\u0BCD\u0BB5\u0BBE\u0B95\u0BBF\u0BAF\u0BC8\u0BA4\u0BCD \u0BA4\u0BCA\u0B9F\u0BB0\u0BCD\u0BAA\u0BC1 \u0B95\u0BCA\u0BB3\u0BCD\u0BB3\u0BB5\u0BC1\u0BAE\u0BCD."
+        error: "\u0BB5\u0BBF\u0BB3\u0BC8\u0BAF\u0BBE\u0B9F\u0BCD\u0B9F\u0BC1 \u0B89\u0BB0\u0BC1\u0BB5\u0BBE\u0B95\u0BCD\u0B95\u0B9A\u0BCD \u0B9A\u0BC7\u0BB5\u0BC8 \u0BA4\u0BB1\u0BCD\u0BAA\u0BCB\u0BA4\u0BC1 \u0BA4\u0BAF\u0BBE\u0BB0\u0BBE\u0B95 \u0B87\u0BB2\u0BCD\u0BB2\u0BC8. \u0B9A\u0BB0\u0BCD\u0BB5\u0BB0\u0BCD / Vercel Environment Variables-\u0BB2\u0BCD GEMINI_API_KEY \u0B9A\u0BC7\u0BB0\u0BCD\u0BA4\u0BCD\u0BA4\u0BC1 Redeploy \u0B9A\u0BC6\u0BAF\u0BCD\u0BAF\u0BB5\u0BC1\u0BAE\u0BCD."
       });
     }
     const ai = new GoogleGenAI2({

@@ -77,6 +77,12 @@ import {
   requestSystemNotificationPermission 
 } from "../../lib/badgeManager";
 import { safeGetItem, safeSetItem } from "../../lib/safeStorage";
+import {
+  getStableCreatedTime,
+  getFolderStableCreatedTime,
+  compareLessonsByNumberAndCreatedDate,
+  compareFoldersByNumberAndCreatedDate,
+} from "../../lib/lessonOrder";
 import OfficialReportCard, { ReportCardData, generateSingleStudentPdf } from "../../components/OfficialReportCard";
 
 export const normalizeSub = (str: string) => {
@@ -2906,10 +2912,12 @@ export default function StudentDashboard() {
 
                   const hasCategories = (count30 > 0 ? 1 : 0) + (countQnA > 0 ? 1 : 0) + (countLit > 0 ? 1 : 0) + (countGen > 0 ? 1 : 0) > 1 || count30 > 0;
 
-                  const displayedMaterials = subjectBaseMaterials.filter((c: any) => {
-                    if (materialCategoryFilter === "ALL") return true;
-                    return getStudentMaterialCategory(c).id === materialCategoryFilter;
-                  });
+                  const displayedMaterials = subjectBaseMaterials
+                    .filter((c: any) => {
+                      if (materialCategoryFilter === "ALL") return true;
+                      return getStudentMaterialCategory(c).id === materialCategoryFilter;
+                    })
+                    .sort(compareLessonsByNumberAndCreatedDate);
 
                   return (
                     <div>
@@ -3045,7 +3053,12 @@ export default function StudentDashboard() {
                                 <div className="mt-5 pt-4 border-t border-slate-100/60 flex items-center justify-between gap-4">
                                   <span className="text-xs text-slate-400 font-bold uppercase tracking-wider flex items-center gap-1.5">
                                     <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
-                                    PDF Document
+                                    {(() => {
+                                      const createdTs = getStableCreatedTime(course);
+                                      return createdTs > 0
+                                        ? formatSafeDate(createdTs, { day: 'numeric', month: 'short', year: 'numeric' })
+                                        : 'PDF Document';
+                                    })()}
                                   </span>
                                   <a 
                                     href={course.link}
@@ -3378,9 +3391,9 @@ export default function StudentDashboard() {
                         );
                       }
 
-                      // Sort folders by max element time (most recent first)
+                      // Sort folders stably by number prefix and original creation date
                       const sortedFolders = matchingFolders.sort(([folderA, linksA]: any, [folderB, linksB]: any) => {
-                        return getMaxElementTime(linksB) - getMaxElementTime(linksA);
+                        return compareFoldersByNumberAndCreatedDate(folderA, linksA, folderB, linksB);
                       });
 
                       return (
@@ -3392,7 +3405,7 @@ export default function StudentDashboard() {
                               : (expandedFolders[folder] ?? (folderIndex === 0));
                             const folderColor = getFolderColor(folder);
                             const parsed = parseFolderTitle(folder);
-                            const maxTime = getMaxElementTime(folderLinks);
+                            const createdTime = getFolderStableCreatedTime(folderLinks);
 
                             return (
                               <div 
@@ -3435,11 +3448,11 @@ export default function StudentDashboard() {
                                         <span className="font-bold text-indigo-600">
                                           {folderLinks.length} வீடியோக்கள்
                                         </span>
-                                        {maxTime > 0 && (
+                                        {createdTime > 0 && (
                                           <>
                                             <span className="text-slate-300">•</span>
                                             <span className="text-slate-400 line-clamp-1">
-                                              {formatSafeDate(maxTime, { day: 'numeric', month: 'short' })}
+                                              {formatSafeDate(createdTime, { day: 'numeric', month: 'short' })}
                                             </span>
                                           </>
                                         )}
@@ -3474,9 +3487,7 @@ export default function StudentDashboard() {
                                         {videoViewMode === "grid" ? (
                                           /* 2 Columns on Mobile, 3 on Tablet, 4 on Desktop: Square-ish Compact Cards */
                                           <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
-                                            {[...folderLinks].sort((a: any, b: any) => {
-                                              return getElementTime(b) - getElementTime(a);
-                                            }).map((link: any, index: number) => {
+                                            {[...folderLinks].sort(compareLessonsByNumberAndCreatedDate).map((link: any, index: number) => {
                                               const videoId = getYouTubeVideoId(link.link);
 
                                               return (
@@ -3553,11 +3564,14 @@ export default function StudentDashboard() {
                                                         <span className="text-[10px] sm:text-[11px]">YouTube</span>
                                                       </a>
 
-                                                      {link.date && parseSafeDate(link.date) && (
-                                                        <span className="text-[9px] sm:text-[10px] font-semibold text-slate-400">
-                                                          {formatSafeDate(link.date, { day: 'numeric', month: 'short' })}
-                                                        </span>
-                                                      )}
+                                                      {(() => {
+                                                        const createdTs = getStableCreatedTime(link);
+                                                        return createdTs > 0 ? (
+                                                          <span className="text-[9px] sm:text-[10px] font-semibold text-slate-400">
+                                                            {formatSafeDate(createdTs, { day: 'numeric', month: 'short' })}
+                                                          </span>
+                                                        ) : null;
+                                                      })()}
                                                     </div>
                                                   </div>
                                                 </motion.div>
@@ -3567,9 +3581,7 @@ export default function StudentDashboard() {
                                         ) : (
                                           /* Compact Horizontal List View */
                                           <div className="space-y-2">
-                                            {[...folderLinks].sort((a: any, b: any) => {
-                                              return getElementTime(b) - getElementTime(a);
-                                            }).map((link: any, index: number) => {
+                                            {[...folderLinks].sort(compareLessonsByNumberAndCreatedDate).map((link: any, index: number) => {
                                               const videoId = getYouTubeVideoId(link.link);
 
                                               return (
@@ -3681,16 +3693,16 @@ export default function StudentDashboard() {
                         acc[folder].push(post);
                         return acc;
                       }, {})).sort(([folderA, postsA]: any, [folderB, postsB]: any) => {
-                        return getMaxElementTime(postsB) - getMaxElementTime(postsA);
+                        return compareFoldersByNumberAndCreatedDate(folderA, postsA, folderB, postsB);
                       }).map(([folder, folderPosts]: [string, any]) => {
-                        const maxTime = getMaxElementTime(folderPosts);
+                        const createdTime = getFolderStableCreatedTime(folderPosts);
                         return (
                           <div key={folder} className="space-y-4">
                             <div className="flex items-center justify-between px-1">
                               <div>
-                                {maxTime > 0 && (
+                                {createdTime > 0 && (
                                   <p className="text-[10px] font-semibold text-slate-400 mb-1">
-                                    கடைசியாகப் புதுப்பிக்கப்பட்டது: {formatSafeDate(maxTime)} {formatSafeTimeString(maxTime, { hour: '2-digit', minute: '2-digit' })}
+                                    உருவாக்கப்பட்ட திகதி: {formatSafeDate(createdTime)} {formatSafeTimeString(createdTime, { hour: '2-digit', minute: '2-digit' })}
                                   </p>
                                 )}
                                 <h3 className="text-lg font-black text-slate-800 flex items-center gap-2">
@@ -3705,9 +3717,7 @@ export default function StudentDashboard() {
 
                           <div className="relative group">
                             <div className="flex overflow-x-auto gap-6 pb-6 pt-2 px-1 snap-x no-scrollbar scroll-smooth" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
-                              {[...folderPosts].sort((a: any, b: any) => {
-                                return getElementTime(b) - getElementTime(a);
-                              }).map((post: any) => (
+                              {[...folderPosts].sort(compareLessonsByNumberAndCreatedDate).map((post: any) => (
                                 <motion.div 
                                   initial={{ opacity: 0, scale: 0.95 }}
                                   animate={{ opacity: 1, scale: 1 }}
@@ -3720,11 +3730,14 @@ export default function StudentDashboard() {
                                         <span className="text-[9px] font-black uppercase tracking-wider text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100">
                                           {post.subjects && post.subjects.length > 0 ? post.subjects.map(formatSubjectDisplayName).join(', ') : formatSubjectDisplayName(post.subject)}
                                         </span>
-                                        {post.date && parseSafeDate(post.date) && (
-                                          <span className="text-[10px] font-bold text-slate-400">
-                                            {formatSafeDate(post.date)} {formatSafeTimeString(post.date, { hour: '2-digit', minute: '2-digit' })}
-                                          </span>
-                                        )}
+                                        {(() => {
+                                          const createdTs = getStableCreatedTime(post);
+                                          return createdTs > 0 ? (
+                                            <span className="text-[10px] font-bold text-slate-400">
+                                              {formatSafeDate(createdTs)} {formatSafeTimeString(createdTs, { hour: '2-digit', minute: '2-digit' })}
+                                            </span>
+                                          ) : null;
+                                        })()}
                                       </div>
                                       <h3 className="text-base font-black text-slate-800 leading-tight group-hover/post:text-indigo-600 transition-colors line-clamp-2 min-h-[2.5rem]">{post.title}</h3>
                                     </div>
