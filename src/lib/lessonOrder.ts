@@ -245,3 +245,72 @@ export const sortFolderNamesByNumberAndCreatedDate = (
     compareFoldersByNumberAndCreatedDate(a, grouped[a] || [], b, grouped[b] || [])
   );
 };
+
+// ---------------- E-Learning Term (தவணை) Helpers ----------------
+export const DEFAULT_ELEARNING_TERMS = ['தவணை 1', 'தவணை 2', 'தவணை 3'];
+export const UNASSIGNED_TERM_LABEL = 'பொதுவானவை';
+
+export const normalizeTermLabel = (raw: any): string => {
+  const s = String(raw || '').trim().replace(/\s+/g, ' ');
+  if (!s) return '';
+  const lower = s.toLowerCase();
+
+  // Map common Tamil & English term variants to canonical "தவணை N"
+  const numMatch =
+    lower.match(/^(?:தவணை|term)\s*[-–:.#]*\s*(\d{1,2})$/i) ||
+    lower.match(/^(\d{1,2})(?:st|nd|rd|th)?\s*term$/i) ||
+    lower.match(/^(\d{1,2})(?:ஆம்|வது|ம்)?\s*தவணை$/i);
+
+  if (numMatch) {
+    const n = Number(numMatch[1]);
+    if (Number.isFinite(n) && n > 0) {
+      return `தவணை ${n}`;
+    }
+  }
+
+  // Word-based Tamil & English variants
+  if (/^(?:முதலாம்|முதல்|ஒன்று|first|one)\s*(?:தவணை|term)?$/i.test(lower) || lower === 'தவணை ஒன்று') return 'தவணை 1';
+  if (/^(?:இரண்டாம்|இரண்டு|ரெண்டாவது|second|two)\s*(?:தவணை|term)?$/i.test(lower) || lower === 'தவணை இரண்டு') return 'தவணை 2';
+  if (/^(?:மூன்றாம்|மூன்று|மூணாவது|third|three)\s*(?:தவணை|term)?$/i.test(lower) || lower === 'தவணை மூன்று') return 'தவணை 3';
+  if (/^(?:நான்காம்|நான்கு|fourth|four)\s*(?:தவணை|term)?$/i.test(lower) || lower === 'தவணை நான்கு') return 'தவணை 4';
+
+  return s;
+};
+
+export const getItemTerm = (item: any): string => normalizeTermLabel(item?.term);
+
+export const getTermDisplayLabel = (term: string): string => {
+  const norm = normalizeTermLabel(term);
+  if (!norm || norm === UNASSIGNED_TERM_LABEL) return 'பொதுவானவை (General)';
+  const m = norm.match(/^தவணை\s*(\d+)$/);
+  if (m) return `தவணை ${m[1]} (Term ${m[1]})`;
+  return norm;
+};
+
+export const compareTerms = (a: string, b: string): number => {
+  const normA = normalizeTermLabel(a);
+  const normB = normalizeTermLabel(b);
+
+  if (normA === UNASSIGNED_TERM_LABEL && normB !== UNASSIGNED_TERM_LABEL) return 1;
+  if (normB === UNASSIGNED_TERM_LABEL && normA !== UNASSIGNED_TERM_LABEL) return -1;
+
+  const numA = normA.match(/^தவணை\s*(\d+)$/)?.[1];
+  const numB = normB.match(/^தவணை\s*(\d+)$/)?.[1];
+  if (numA && numB) return Number(numA) - Number(numB);
+  if (numA && !numB) return -1;
+  if (!numA && numB) return 1;
+
+  return compareNaturalText(normA, normB);
+};
+
+export const getAvailableTerms = (
+  items: any[],
+  includeDefaults = true
+): string[] => {
+  const termSet = new Set<string>(includeDefaults ? DEFAULT_ELEARNING_TERMS : []);
+  (Array.isArray(items) ? items : []).forEach((item) => {
+    const t = getItemTerm(item);
+    if (t) termSet.add(t);
+  });
+  return Array.from(termSet).sort(compareTerms);
+};

@@ -24,6 +24,12 @@ import {
   compareLessonsByNumberAndCreatedDate,
   compareFoldersByNumberAndCreatedDate,
   sortFolderNamesByNumberAndCreatedDate,
+  UNASSIGNED_TERM_LABEL,
+  normalizeTermLabel,
+  getItemTerm,
+  getTermDisplayLabel,
+  compareTerms,
+  getAvailableTerms,
 } from '../../lib/lessonOrder';
 
 export default function Youtube() {
@@ -34,11 +40,13 @@ export default function Youtube() {
   const [dbClasses, setDbClasses] = useState<any[]>([]);
   const [selectedGrade, setSelectedGrade] = useState<string | null>(null);
   const [selectedAdminSubject, setSelectedAdminSubject] = useState<string>("All");
+  const [selectedAdminTerm, setSelectedAdminTerm] = useState<string>("All");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editFormData, setEditFormData] = useState<any>(null);
   const [viewType, setViewType] = useState<'grid' | 'list'>('grid');
   const [isNewFolder, setIsNewFolder] = useState(false);
   const [isNewSubject, setIsNewSubject] = useState(false);
+  const [isNewTerm, setIsNewTerm] = useState(false);
   const [isDeletingSubject, setIsDeletingSubject] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [pendingDeleteSubjects, setPendingDeleteSubjects] = useState<{
@@ -162,6 +170,7 @@ export default function Youtube() {
         : (original?.folderCreatedAt || resolveFolderCreatedAt(links, editFormData.folder, editFormData.grade, !!editFormData.isPublic, lockedCreatedAt));
       const preserved = {
         ...editFormData,
+        term: normalizeTermLabel(editFormData.term),
         createdAt: lockedCreatedAt,
         date: original?.date || editFormData.date || lockedCreatedAt,
         folderCreatedAt: lockedFolderCreatedAt,
@@ -179,6 +188,7 @@ export default function Youtube() {
         : (original?.folderCreatedAt || resolveFolderCreatedAt(webPosts, editFormData.folder, editFormData.grade, !!editFormData.isPublic, lockedCreatedAt));
       const preserved = {
         ...editFormData,
+        term: normalizeTermLabel(editFormData.term),
         createdAt: lockedCreatedAt,
         date: original?.date || editFormData.date || lockedCreatedAt,
         folderCreatedAt: lockedFolderCreatedAt,
@@ -216,28 +226,31 @@ export default function Youtube() {
     }
   };
 
-  const handleDeleteFolder = async (folderName: string) => {
-    if (!window.confirm(`இந்த கோப்பை ("${folderName}") மற்றும் அதிலுள்ள அனைத்து விபரங்களையும் நிச்சயமாக நீக்க வேண்டுமா?`)) return;
+  const handleDeleteFolder = async (folderName: string, termFilter?: string) => {
+    const scopeLabel = termFilter ? ` (${getTermDisplayLabel(termFilter)})` : '';
+    if (!window.confirm(`இந்த கோப்பை ("${folderName}"${scopeLabel}) மற்றும் அதிலுள்ள அனைத்து விபரங்களையும் நிச்சயமாக நீக்க வேண்டுமா?`)) return;
+
+    const matchesScope = (item: any) => {
+      const isCurrentGrade = selectedGrade === "Public (All Students)" 
+        ? (item.isPublic || String(item.grade).trim().toLowerCase() === 'public')
+        : isSameGrade(item.grade, selectedGrade);
+      if (item.folder !== folderName || !isCurrentGrade) return false;
+      if (termFilter) {
+        const itemTerm = getItemTerm(item) || UNASSIGNED_TERM_LABEL;
+        return itemTerm === termFilter;
+      }
+      return true;
+    };
 
     if (activeTab === 'youtube') {
-      const itemsToDelete = links.filter(l => {
-        const isCurrentGrade = selectedGrade === "Public (All Students)" 
-          ? (l.isPublic || String(l.grade).trim().toLowerCase() === 'public')
-          : isSameGrade(l.grade, selectedGrade);
-        return l.folder === folderName && isCurrentGrade;
-      });
+      const itemsToDelete = links.filter(matchesScope);
       const updatedLinks = await deleteYoutubeLinksBulk(
         itemsToDelete.map(it => it.id),
         links
       );
       setLinks(updatedLinks);
     } else {
-      const postsToDelete = webPosts.filter(p => {
-        const isCurrentGrade = selectedGrade === "Public (All Students)" 
-          ? (p.isPublic || String(p.grade).trim().toLowerCase() === 'public')
-          : isSameGrade(p.grade, selectedGrade);
-        return p.folder === folderName && isCurrentGrade;
-      });
+      const postsToDelete = webPosts.filter(matchesScope);
       const updatedPosts = await deleteWebPostsBulk(
         postsToDelete.map(p => p.id),
         webPosts
@@ -245,7 +258,7 @@ export default function Youtube() {
       setWebPosts(updatedPosts);
     }
     setFormData(prev => prev.folder === folderName ? { ...prev, folder: '' } : prev);
-    showStatus('success', `"${folderName}" ஃபோல்டர் வெற்றிகரமாக நீக்கப்பட்டது.`);
+    showStatus('success', `"${folderName}"${scopeLabel} ஃபோல்டர் வெற்றிகரமாக நீக்கப்பட்டது.`);
   };
 
   const openDeleteSubjectModal = (subjectsToDelete: string[]) => {
@@ -372,6 +385,7 @@ export default function Youtube() {
     title: '',
     link: '',
     folder: '',
+    term: 'தவணை 1',
     isPublic: false,
     content: '', // for web posts
     imageUrl: '' // featured image
@@ -533,6 +547,7 @@ export default function Youtube() {
       const nowIso = new Date().toISOString();
       const targetGrade = selectedGrade === "Public (All Students)" ? "Public" : selectedGrade;
       const targetIsPublic = selectedGrade === "Public (All Students)";
+      const normalizedTerm = normalizeTermLabel(formData.term);
       const lockedFolderCreatedAt = resolveFolderCreatedAt(links, formData.folder, targetGrade, targetIsPublic, nowIso);
       const newLink = { 
         id: Date.now().toString(), 
@@ -541,6 +556,7 @@ export default function Youtube() {
         subject: activeSubjects[0] || "",
         subjects: activeSubjects,
         folder: formData.folder,
+        term: normalizedTerm,
         folderCreatedAt: lockedFolderCreatedAt,
         title: formData.title,
         link: formData.link,
@@ -557,7 +573,7 @@ export default function Youtube() {
         await addNotification({
           grade: newLink.grade,
           title: "புதிய வீடியோ பாடம்!",
-          message: `${activeSubjects.join(', ')}: ${formData.title} வீடியோ சேர்க்கப்பட்டுள்ளது.`,
+          message: `${activeSubjects.join(', ')}${normalizedTerm ? ` (${normalizedTerm})` : ''}: ${formData.title} வீடியோ சேர்க்கப்பட்டுள்ளது.`,
           type: 'youtube',
           createdAt: new Date().toISOString()
         });
@@ -572,6 +588,7 @@ export default function Youtube() {
       const nowIso = new Date().toISOString();
       const targetGrade = selectedGrade === "Public (All Students)" ? "Public" : selectedGrade;
       const targetIsPublic = selectedGrade === "Public (All Students)";
+      const normalizedTerm = normalizeTermLabel(formData.term);
       const lockedFolderCreatedAt = resolveFolderCreatedAt(webPosts, formData.folder, targetGrade, targetIsPublic, nowIso);
       const newPost = {
         id: Date.now().toString(),
@@ -580,6 +597,7 @@ export default function Youtube() {
         subject: activeSubjects[0] || "",
         subjects: activeSubjects,
         folder: formData.folder,
+        term: normalizedTerm,
         folderCreatedAt: lockedFolderCreatedAt,
         title: formData.title,
         content: formData.content,
@@ -598,16 +616,18 @@ export default function Youtube() {
         await addNotification({
           grade: newPost.grade,
           title: "புதிய பாடம் (Post)!",
-          message: `${activeSubjects.join(', ')}: ${formData.title} பாடம் சேர்க்கப்பட்டுள்ளது.`,
+          message: `${activeSubjects.join(', ')}${normalizedTerm ? ` (${normalizedTerm})` : ''}: ${formData.title} பாடம் சேர்க்கப்பட்டுள்ளது.`,
           type: 'webpost',
           createdAt: new Date().toISOString()
         });
       }
     }
     
-    setFormData({ subject: '', subjects: [], title: '', link: '', folder: '', isPublic: false, content: '', imageUrl: '' });
+    const keepTerm = normalizeTermLabel(formData.term) || 'தவணை 1';
+    setFormData({ subject: '', subjects: [], title: '', link: '', folder: '', term: keepTerm, isPublic: false, content: '', imageUrl: '' });
     setIsNewFolder(false);
     setIsNewSubject(false);
+    setIsNewTerm(false);
   };
 
   const handleDelete = async (id: string) => {
@@ -738,15 +758,52 @@ export default function Youtube() {
       });
     };
 
+    const allGradeTabItems = [...rawGradeLinks, ...rawGradePosts];
+    const termOptions = getAvailableTerms(allGradeTabItems, true);
+    const hasUnassignedLinks = rawGradeLinks.some(l => !getItemTerm(l));
+    const hasUnassignedPosts = rawGradePosts.some(p => !getItemTerm(p));
+    const hasUnassignedAny = hasUnassignedLinks || hasUnassignedPosts;
+    const filterTermsList = [
+      ...termOptions,
+      ...(hasUnassignedAny ? [UNASSIGNED_TERM_LABEL] : []),
+    ];
+
+    const matchesSelectedTerm = (item: any) => {
+      if (selectedAdminTerm === "All") return true;
+      const t = getItemTerm(item) || UNASSIGNED_TERM_LABEL;
+      return t === selectedAdminTerm;
+    };
+
+    const termFilteredLinks = rawGradeLinks.filter(matchesSelectedTerm);
+    const termFilteredPosts = rawGradePosts.filter(matchesSelectedTerm);
+
     const gradeLinks = selectedAdminSubject === "All"
-      ? rawGradeLinks
-      : rawGradeLinks.filter(l => doesMatchSelectedAdminSubject(l, selectedAdminSubject));
+      ? termFilteredLinks
+      : termFilteredLinks.filter(l => doesMatchSelectedAdminSubject(l, selectedAdminSubject));
 
     const gradePosts = selectedAdminSubject === "All"
-      ? rawGradePosts
-      : rawGradePosts.filter(p => doesMatchSelectedAdminSubject(p, selectedAdminSubject));
-    
-    // Group links by folder
+      ? termFilteredPosts
+      : termFilteredPosts.filter(p => doesMatchSelectedAdminSubject(p, selectedAdminSubject));
+
+    const activeLinksHaveTerms = rawGradeLinks.some(l => !!getItemTerm(l));
+    const activePostsHaveTerms = rawGradePosts.some(p => !!getItemTerm(p));
+    const shouldGroupLinksByTerm = selectedAdminTerm === "All" && activeLinksHaveTerms;
+    const shouldGroupPostsByTerm = selectedAdminTerm === "All" && activePostsHaveTerms;
+
+    const getTermKeyForItem = (item: any) => getItemTerm(item) || UNASSIGNED_TERM_LABEL;
+    const groupByTermAndFolder = (items: any[]) => {
+      const termGroups: Record<string, Record<string, any[]>> = {};
+      items.forEach(item => {
+        const tKey = getTermKeyForItem(item);
+        const fKey = item.folder || 'General';
+        if (!termGroups[tKey]) termGroups[tKey] = {};
+        if (!termGroups[tKey][fKey]) termGroups[tKey][fKey] = [];
+        termGroups[tKey][fKey].push(item);
+      });
+      return termGroups;
+    };
+
+    // Group links by folder (used when a single term is active or no terms exist yet)
     const folders: { [key: string]: any[] } = {};
     gradeLinks.forEach(link => {
       const f = link.folder || 'General';
@@ -808,12 +865,78 @@ export default function Youtube() {
           </div>
         </div>
 
+        {/* Term (தவணை) Filter Bar */}
+        <div className="bg-white rounded-2xl shadow-sm border border-amber-200 p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <LayoutGrid size={18} className="text-amber-600" />
+              <h3 className="font-bold text-slate-800 text-sm">தவணை வாரியாகப் பிரித்தல் (Filter by Term / தவணை)</h3>
+            </div>
+            {selectedAdminTerm !== "All" && (
+              <button
+                type="button"
+                onClick={() => setSelectedAdminTerm("All")}
+                className="text-xs font-bold text-amber-700 hover:underline bg-amber-50 px-2.5 py-1 rounded-lg cursor-pointer"
+              >
+                Show All Terms
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedAdminTerm("All")}
+              className={`px-3.5 py-2 rounded-xl border-2 text-xs font-black transition-all flex items-center gap-2 cursor-pointer ${
+                selectedAdminTerm === "All"
+                  ? "border-amber-600 bg-amber-600 text-white shadow-sm"
+                  : "border-slate-200 bg-slate-50 text-slate-700 hover:border-amber-300"
+              }`}
+            >
+              <span>அனைத்து தவணைகளும்</span>
+              <span className={`px-1.5 py-0.5 rounded-md text-[10px] ${selectedAdminTerm === "All" ? "bg-white/25 text-white" : "bg-slate-200 text-slate-700"}`}>
+                {activeTab === 'youtube' ? rawGradeLinks.length : rawGradePosts.length}
+              </span>
+            </button>
+            {filterTermsList.map(termKey => {
+              const isSelected = selectedAdminTerm === termKey;
+              const vCount = rawGradeLinks.filter(l => (getItemTerm(l) || UNASSIGNED_TERM_LABEL) === termKey).length;
+              const pCount = rawGradePosts.filter(p => (getItemTerm(p) || UNASSIGNED_TERM_LABEL) === termKey).length;
+              const activeCount = activeTab === 'youtube' ? vCount : pCount;
+              return (
+                <button
+                  key={termKey}
+                  type="button"
+                  onClick={() => {
+                    setSelectedAdminTerm(termKey);
+                    if (termKey !== UNASSIGNED_TERM_LABEL) {
+                      setFormData(prev => ({ ...prev, term: termKey }));
+                    }
+                  }}
+                  className={`px-3.5 py-2 rounded-xl border-2 text-xs font-black transition-all flex items-center gap-2 cursor-pointer ${
+                    isSelected
+                      ? "border-amber-600 bg-amber-600 text-white shadow-sm"
+                      : "border-amber-200 bg-amber-50/60 text-amber-900 hover:border-amber-400"
+                  }`}
+                >
+                  <span>{getTermDisplayLabel(termKey)}</span>
+                  <span className={`px-1.5 py-0.5 rounded-md text-[10px] ${isSelected ? "bg-white/25 text-white" : "bg-amber-200/80 text-amber-900"}`}>
+                    {activeCount}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* All Subjects Cards Display Bar (Purple Box, Orange Box, Blue Box Cards) */}
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <BookOpen size={18} className="text-indigo-600" />
-              <h3 className="font-bold text-slate-800 text-sm">Registered Subjects for {selectedGrade}</h3>
+              <h3 className="font-bold text-slate-800 text-sm">
+                Registered Subjects for {selectedGrade}
+                {selectedAdminTerm !== "All" ? ` · ${getTermDisplayLabel(selectedAdminTerm)}` : ''}
+              </h3>
             </div>
             {selectedAdminSubject !== "All" && (
               <button 
@@ -836,15 +959,15 @@ export default function Youtube() {
             >
               <span className="text-xs font-black">All Subjects</span>
               <span className="text-[10px] opacity-80 mt-1 font-medium">
-                {rawGradeLinks.length} Videos · {rawGradePosts.length} Posts
+                {termFilteredLinks.length} Videos · {termFilteredPosts.length} Posts
               </span>
             </button>
 
             {(subjectOptions as string[]).map(subName => {
               const subTheme = getSubjectColorClasses(subName);
               const isSelected = selectedAdminSubject === subName;
-              const subVideos = rawGradeLinks.filter(l => doesMatchSelectedAdminSubject(l, subName));
-              const subPosts = rawGradePosts.filter(p => doesMatchSelectedAdminSubject(p, subName));
+              const subVideos = termFilteredLinks.filter(l => doesMatchSelectedAdminSubject(l, subName));
+              const subPosts = termFilteredPosts.filter(p => doesMatchSelectedAdminSubject(p, subName));
 
               return (
                 <button
@@ -999,11 +1122,44 @@ export default function Youtube() {
                   {formData.folder && !isNewFolder && (
                     <button
                       type="button"
-                      onClick={() => handleDeleteFolder(formData.folder)}
+                      onClick={() => handleDeleteFolder(formData.folder, selectedAdminTerm !== "All" ? selectedAdminTerm : undefined)}
                       className="mt-2 text-[10px] text-red-600 hover:text-red-800 flex items-center gap-1 font-bold bg-red-50 hover:bg-red-100 px-2 py-1 rounded transition-colors cursor-pointer"
                     >
                       <Trash2 size={12} /> இந்த ஃபோல்டரை (Folder) நீக்கு
                     </button>
+                  )}
+                </div>
+                <div>
+                  <div className="flex justify-between items-center mb-1">
+                    <label className="block text-xs font-bold text-gray-400 uppercase">தவணை (Term)</label>
+                    <button
+                      type="button"
+                      onClick={() => setIsNewTerm(!isNewTerm)}
+                      className="text-[10px] font-black text-amber-600 uppercase hover:underline cursor-pointer"
+                    >
+                      {isNewTerm ? "Select Existing" : "+ Add New Term"}
+                    </button>
+                  </div>
+                  {isNewTerm ? (
+                    <input
+                      type="text"
+                      placeholder="e.g. தவணை 4 or Revision"
+                      value={formData.term}
+                      onChange={(e) => setFormData({ ...formData, term: e.target.value })}
+                      className="w-full border border-amber-200 rounded-xl px-4 py-2.5 focus:ring-2 focus:ring-amber-500 focus:border-amber-500 transition-all text-sm font-medium"
+                      autoFocus
+                    />
+                  ) : (
+                    <select
+                      value={formData.term}
+                      onChange={(e) => setFormData({ ...formData, term: e.target.value })}
+                      className="w-full border border-amber-200 rounded-xl px-4 py-2.5 focus:ring-2 focus:ring-amber-500 focus:border-amber-500 transition-all text-sm bg-amber-50/30 font-bold text-slate-800"
+                    >
+                      <option value="">பொதுவானவை (No Specific Term)</option>
+                      {termOptions.map(t => (
+                        <option key={t} value={t}>{getTermDisplayLabel(t)}</option>
+                      ))}
+                    </select>
                   )}
                 </div>
                 {activeTab === 'webposts' && (
@@ -1077,192 +1233,241 @@ export default function Youtube() {
           {/* Content List */}
           <div className="lg:col-span-3 space-y-6">
             {activeTab === 'youtube' ? (
-              Object.keys(folders).length === 0 ? (
+              gradeLinks.length === 0 ? (
                 <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-12 flex flex-col items-center text-center">
                    <YoutubeIcon size={48} className="text-gray-200 mb-4" />
                    <h3 className="text-lg font-bold text-gray-800">No folders yet</h3>
                    <p className="text-gray-500">Your categorized videos will appear here.</p>
                 </div>
-              ) : (
-                Object.keys(folders).sort((a, b) => {
-                  return compareFoldersByNumberAndCreatedDate(a, folders[a], b, folders[b]);
-                }).map(folderName => {
-                  const isExpanded = expandedFolders[folderName];
-                  const folderColor = getFolderColor(folderName);
-                  return (
-                    <div key={folderName} className={`bg-white border ${folderColor.border} rounded-3xl overflow-hidden shadow-sm transition-all hover:shadow-md`}>
-                      <button 
-                        onClick={() => setExpandedFolders(prev => ({ ...prev, [folderName]: !prev[folderName] }))}
-                        className={`w-full flex items-center justify-between p-6 hover:bg-white/50 transition-colors group ${folderColor.bg}`}
-                      >
-                        <div className="flex items-center gap-4 text-left">
-                          <div className={`w-12 h-12 rounded-xl flex items-center justify-center transition-all duration-300 ${isExpanded ? `${folderColor.icon} text-white shadow-lg ${folderColor.shadow}` : `${folderColor.bg} ${folderColor.text} border ${folderColor.border}`}`}>
-                             <Folder size={24} />
-                          </div>
-                          <div>
-                            {(() => {
-                              const createdTime = getFolderStableCreatedTime(folders[folderName]);
-                              return createdTime > 0 ? (
-                                <p className="text-slate-500 text-[10px] font-bold mb-1 flex items-center gap-1">
-                                  <span>உருவாக்கப்பட்ட திகதி:</span>
-                                  <span>{formatSafeDate(createdTime)} {formatSafeTimeString(createdTime, { hour: '2-digit', minute: '2-digit' })}</span>
-                                </p>
-                              ) : null;
-                            })()}
-                            <h3 className={`font-black uppercase tracking-wider ${folderColor.text}`}>{folderName}</h3>
-                            <p className="text-slate-400 text-[10px] font-bold uppercase tracking-widest mt-0.5">
-                               {folders[folderName].length} Videos included
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteFolder(folderName);
-                            }}
-                            className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-100/50 rounded-xl transition-colors cursor-pointer"
-                            title="Delete Folder"
-                          >
-                            <Trash2 size={18} />
-                          </span>
-                          <div className={`transition-transform duration-500 ${isExpanded ? 'rotate-180' : ''} ${folderColor.text}`}>
-                            <ChevronDown size={24} />
-                          </div>
-                        </div>
-                      </button>
+              ) : (() => {
+                const videoTermSections: Array<[string | null, Record<string, any[]>]> = shouldGroupLinksByTerm
+                  ? Object.entries(groupByTermAndFolder(gradeLinks)).sort(([tA], [tB]) => compareTerms(tA, tB))
+                  : [[selectedAdminTerm !== "All" ? selectedAdminTerm : null, folders]];
 
-                      {isExpanded && (
-                        <div className="p-6 pt-2 grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50/30">
-                          {[...folders[folderName]].sort(compareLessonsByNumberAndCreatedDate).map(link => {
-                            const videoId = extractVideoId(link.link);
-                            const thumbnailUrl = videoId ? `https://img.youtube.com/vi/${videoId}/mqdefault.jpg` : 'https://images.unsplash.com/photo-1611162617474-5b21e879e113?w=800&q=80';
+                return (
+                  <div className="space-y-8">
+                    {videoTermSections.map(([sectionTerm, sectionFolders]) => {
+                      const sectionVideoCount = Object.values(sectionFolders).reduce((acc, arr) => acc + arr.length, 0);
+                      return (
+                        <div key={sectionTerm || 'all'} className="space-y-4">
+                          {shouldGroupLinksByTerm && sectionTerm && (
+                            <div className="flex items-center justify-between bg-amber-50 border border-amber-200 px-4 py-3 rounded-2xl">
+                              <div className="flex items-center gap-2.5">
+                                <span className="w-2.5 h-6 bg-amber-500 rounded-full"></span>
+                                <h3 className="text-base font-black text-amber-950">{getTermDisplayLabel(sectionTerm)}</h3>
+                              </div>
+                              <span className="text-xs font-black text-amber-800 bg-white px-2.5 py-1 rounded-lg border border-amber-200">
+                                {Object.keys(sectionFolders).length} Folders · {sectionVideoCount} Videos
+                              </span>
+                            </div>
+                          )}
+
+                          {Object.keys(sectionFolders).sort((a, b) => {
+                            return compareFoldersByNumberAndCreatedDate(a, sectionFolders[a], b, sectionFolders[b]);
+                          }).map(folderName => {
+                            const expandKey = sectionTerm ? `${sectionTerm}::${folderName}` : folderName;
+                            const isExpanded = expandedFolders[expandKey];
+                            const folderColor = getFolderColor(folderName);
                             return (
-                              <div key={link.id} className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden group hover:shadow-md transition-all flex flex-col">
-                                 <div className="relative aspect-video">
-                                    <img src={thumbnailUrl} alt={link.title} className="w-full h-full object-cover" />
-                                    <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                                       <a href={link.link} target="_blank" rel="noopener" className="p-3 bg-red-600 text-white rounded-full transition-transform hover:scale-110"><PlayCircle size={32} /></a>
-                                    </div>
-                                 </div>
-                                 <div className="p-4 flex-1 flex flex-col">
-                                    {editingId === link.id ? (
-                                      <div className="space-y-3 bg-slate-50 p-3 rounded-xl border border-slate-100">
-                                    <div>
-                                      <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Subject</label>
-                                      {(editFormData.grade === "தரம் 11" || editFormData.grade === "தரம் 10") ? (
-                                        <div className="space-y-1.5 p-2 bg-white border rounded-lg max-h-32 overflow-y-auto">
-                                          {subjectOptions.map(sub => {
-                                            const isChecked = editFormData.subjects ? editFormData.subjects.includes(sub) : (editFormData.subject === sub);
-                                            return (
-                                              <label key={sub} className="flex items-center space-x-2 text-[11px] font-bold text-slate-700 cursor-pointer">
-                                                <input 
-                                                  type="checkbox"
-                                                  checked={isChecked}
-                                                  onChange={(e) => {
-                                                    let updatedSubjects = editFormData.subjects ? [...editFormData.subjects] : (editFormData.subject ? [editFormData.subject] : []);
-                                                    if (e.target.checked) {
-                                                      if (!updatedSubjects.includes(sub)) updatedSubjects.push(sub);
-                                                    } else {
-                                                      updatedSubjects = updatedSubjects.filter(item => item !== sub);
-                                                    }
-                                                    setEditFormData({
-                                                      ...editFormData,
-                                                      subjects: updatedSubjects,
-                                                      subject: updatedSubjects[0] || ''
-                                                    });
-                                                  }}
-                                                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-3.5 h-3.5 cursor-pointer"
-                                                />
-                                                <span>{sub}</span>
-                                              </label>
-                                            );
-                                          })}
-                                        </div>
-                                      ) : (
-                                        <select 
-                                          value={editFormData.subject}
-                                          onChange={(e) => setEditFormData({...editFormData, subject: e.target.value})}
-                                          className="w-full text-xs border rounded-lg px-2 py-1.5 bg-white font-medium"
-                                        >
-                                          <option value="">Select Subject...</option>
-                                          {subjectOptions.map(s => (
-                                            <option key={s} value={s}>{s}</option>
-                                          ))}
-                                        </select>
-                                      )}
+                              <div key={expandKey} className={`bg-white border ${folderColor.border} rounded-3xl overflow-hidden shadow-sm transition-all hover:shadow-md`}>
+                                <button 
+                                  onClick={() => setExpandedFolders(prev => ({ ...prev, [expandKey]: !prev[expandKey] }))}
+                                  className={`w-full flex items-center justify-between p-6 hover:bg-white/50 transition-colors group ${folderColor.bg}`}
+                                >
+                                  <div className="flex items-center gap-4 text-left">
+                                    <div className={`w-12 h-12 rounded-xl flex items-center justify-center transition-all duration-300 ${isExpanded ? `${folderColor.icon} text-white shadow-lg ${folderColor.shadow}` : `${folderColor.bg} ${folderColor.text} border ${folderColor.border}`}`}>
+                                       <Folder size={24} />
                                     </div>
                                     <div>
-                                      <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Folder</label>
-                                      <select 
-                                        value={editFormData.folder}
-                                        onChange={(e) => setEditFormData({...editFormData, folder: e.target.value})}
-                                        className="w-full text-xs border rounded-lg px-2 py-1.5 bg-white"
-                                      >
-                                        <option value="">Select Folder...</option>
-                                        {tabFolders.map(f => (
-                                          <option key={f} value={f}>{f}</option>
-                                        ))}
-                                      </select>
-                                    </div>
-                                    <div>
-                                      <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Visibility</label>
-                                      <select 
-                                        value={editFormData.grade}
-                                        onChange={(e) => setEditFormData({...editFormData, grade: e.target.value, isPublic: e.target.value === "Public"})}
-                                        className="w-full text-[10px] border rounded-lg px-2 py-1.5 bg-white font-bold"
-                                      >
-                                        {GRADES.map(g => (
-                                          <option key={g} value={g === "Public (All Students)" ? "Public" : g}>{g}</option>
-                                        ))}
-                                      </select>
-                                    </div>
-                                    <div className="flex gap-2 pt-2">
-                                      <button onClick={handleSaveEdit} className="flex-1 bg-indigo-600 text-white text-[10px] font-black uppercase py-2 rounded-lg shadow-sm">Save</button>
-                                      <button onClick={() => setEditingId(null)} className="flex-1 bg-white text-slate-400 text-[10px] font-black uppercase py-2 rounded-lg border border-slate-200">Cancel</button>
+                                      {(() => {
+                                        const createdTime = getFolderStableCreatedTime(sectionFolders[folderName]);
+                                        return createdTime > 0 ? (
+                                          <p className="text-slate-500 text-[10px] font-bold mb-1 flex items-center gap-1">
+                                            <span>உருவாக்கப்பட்ட திகதி:</span>
+                                            <span>{formatSafeDate(createdTime)} {formatSafeTimeString(createdTime, { hour: '2-digit', minute: '2-digit' })}</span>
+                                          </p>
+                                        ) : null;
+                                      })()}
+                                      <h3 className={`font-black uppercase tracking-wider ${folderColor.text}`}>{folderName}</h3>
+                                      <p className="text-slate-400 text-[10px] font-bold uppercase tracking-widest mt-0.5">
+                                         {sectionFolders[folderName].length} Videos included
+                                      </p>
                                     </div>
                                   </div>
-                                ) : (
-                                  <>
-                                    <div className="flex justify-between items-start">
-                                      <span className="text-[10px] font-black uppercase text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded tracking-widest">
-                                        {link.subjects && link.subjects.length > 0 ? link.subjects.join(', ') : link.subject}
-                                      </span>
-                                      <button 
-                                        onClick={() => togglePublicStatus(link)}
-                                        className={`text-[10px] font-bold px-2 py-0.5 rounded border transition-colors ${link.isPublic ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-gray-50 text-gray-400 border-gray-100'}`}
-                                      >
-                                        {link.isPublic ? 'Public' : 'Private'}
-                                      </button>
+                                  <div className="flex items-center gap-2">
+                                    <span
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleDeleteFolder(folderName, sectionTerm || undefined);
+                                      }}
+                                      className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-100/50 rounded-xl transition-colors cursor-pointer"
+                                      title="Delete Folder"
+                                    >
+                                      <Trash2 size={18} />
+                                    </span>
+                                    <div className={`transition-transform duration-500 ${isExpanded ? 'rotate-180' : ''} ${folderColor.text}`}>
+                                      <ChevronDown size={24} />
                                     </div>
-                                    {(() => {
-                                      const createdTs = getStableCreatedTime(link);
-                                      return createdTs > 0 ? (
-                                        <div className="text-[10px] font-bold text-slate-500 mt-2">
-                                          {formatSafeDate(createdTs)} {formatSafeTimeString(createdTs, { hour: '2-digit', minute: '2-digit' })}
-                                        </div>
-                                      ) : null;
-                                    })()}
-                                    <h4 className="font-bold text-gray-900 mt-1 line-clamp-2">{link.title}</h4>
-                                    <div className="mt-4 flex justify-between items-center">
-                                       <div className="flex gap-1">
-                                          <button onClick={() => startEdit(link)} className="text-gray-400 hover:text-blue-600 p-1.5 hover:bg-blue-50 rounded-lg text-xs font-bold">Edit</button>
-                                          <button onClick={() => handleDelete(link.id)} className="text-gray-400 hover:text-red-600 p-1.5 hover:bg-red-50 rounded-lg"><Trash2 size={14} /></button>
+                                  </div>
+                                </button>
+
+                                {isExpanded && (
+                                  <div className="p-6 pt-2 grid grid-cols-1 md:grid-cols-2 gap-4 bg-slate-50/30">
+                                    {[...sectionFolders[folderName]].sort(compareLessonsByNumberAndCreatedDate).map(link => {
+                                      const videoId = extractVideoId(link.link);
+                                      const thumbnailUrl = videoId ? `https://img.youtube.com/vi/${videoId}/mqdefault.jpg` : 'https://images.unsplash.com/photo-1611162617474-5b21e879e113?w=800&q=80';
+                                      const linkTerm = getItemTerm(link);
+                                      return (
+                                        <div key={link.id} className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden group hover:shadow-md transition-all flex flex-col">
+                                           <div className="relative aspect-video">
+                                              <img src={thumbnailUrl} alt={link.title} className="w-full h-full object-cover" />
+                                              <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                                 <a href={link.link} target="_blank" rel="noopener" className="p-3 bg-red-600 text-white rounded-full transition-transform hover:scale-110"><PlayCircle size={32} /></a>
+                                              </div>
+                                           </div>
+                                           <div className="p-4 flex-1 flex flex-col">
+                                              {editingId === link.id ? (
+                                                <div className="space-y-3 bg-slate-50 p-3 rounded-xl border border-slate-100">
+                                              <div>
+                                                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Subject</label>
+                                                {(editFormData.grade === "தரம் 11" || editFormData.grade === "தரம் 10") ? (
+                                                  <div className="space-y-1.5 p-2 bg-white border rounded-lg max-h-32 overflow-y-auto">
+                                                    {subjectOptions.map(sub => {
+                                                      const isChecked = editFormData.subjects ? editFormData.subjects.includes(sub) : (editFormData.subject === sub);
+                                                      return (
+                                                        <label key={sub} className="flex items-center space-x-2 text-[11px] font-bold text-slate-700 cursor-pointer">
+                                                          <input 
+                                                            type="checkbox"
+                                                            checked={isChecked}
+                                                            onChange={(e) => {
+                                                              let updatedSubjects = editFormData.subjects ? [...editFormData.subjects] : (editFormData.subject ? [editFormData.subject] : []);
+                                                              if (e.target.checked) {
+                                                                if (!updatedSubjects.includes(sub)) updatedSubjects.push(sub);
+                                                              } else {
+                                                                updatedSubjects = updatedSubjects.filter(item => item !== sub);
+                                                              }
+                                                              setEditFormData({
+                                                                ...editFormData,
+                                                                subjects: updatedSubjects,
+                                                                subject: updatedSubjects[0] || ''
+                                                              });
+                                                            }}
+                                                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-3.5 h-3.5 cursor-pointer"
+                                                          />
+                                                          <span>{sub}</span>
+                                                        </label>
+                                                      );
+                                                    })}
+                                                  </div>
+                                                ) : (
+                                                  <select 
+                                                    value={editFormData.subject}
+                                                    onChange={(e) => setEditFormData({...editFormData, subject: e.target.value})}
+                                                    className="w-full text-xs border rounded-lg px-2 py-1.5 bg-white font-medium"
+                                                  >
+                                                    <option value="">Select Subject...</option>
+                                                    {subjectOptions.map(s => (
+                                                      <option key={s} value={s}>{s}</option>
+                                                    ))}
+                                                  </select>
+                                                )}
+                                              </div>
+                                              <div>
+                                                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Folder</label>
+                                                <select 
+                                                  value={editFormData.folder}
+                                                  onChange={(e) => setEditFormData({...editFormData, folder: e.target.value})}
+                                                  className="w-full text-xs border rounded-lg px-2 py-1.5 bg-white"
+                                                >
+                                                  <option value="">Select Folder...</option>
+                                                  {tabFolders.map(f => (
+                                                    <option key={f} value={f}>{f}</option>
+                                                  ))}
+                                                </select>
+                                              </div>
+                                              <div>
+                                                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">தவணை (Term)</label>
+                                                <select
+                                                  value={normalizeTermLabel(editFormData.term)}
+                                                  onChange={(e) => setEditFormData({ ...editFormData, term: e.target.value })}
+                                                  className="w-full text-xs border border-amber-200 rounded-lg px-2 py-1.5 bg-white font-bold"
+                                                >
+                                                  <option value="">பொதுவானவை (No Term)</option>
+                                                  {termOptions.map(t => (
+                                                    <option key={t} value={t}>{getTermDisplayLabel(t)}</option>
+                                                  ))}
+                                                </select>
+                                              </div>
+                                              <div>
+                                                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Visibility</label>
+                                                <select 
+                                                  value={editFormData.grade}
+                                                  onChange={(e) => setEditFormData({...editFormData, grade: e.target.value, isPublic: e.target.value === "Public"})}
+                                                  className="w-full text-[10px] border rounded-lg px-2 py-1.5 bg-white font-bold"
+                                                >
+                                                  {GRADES.map(g => (
+                                                    <option key={g} value={g === "Public (All Students)" ? "Public" : g}>{g}</option>
+                                                  ))}
+                                                </select>
+                                              </div>
+                                              <div className="flex gap-2 pt-2">
+                                                <button onClick={handleSaveEdit} className="flex-1 bg-indigo-600 text-white text-[10px] font-black uppercase py-2 rounded-lg shadow-sm">Save</button>
+                                                <button onClick={() => setEditingId(null)} className="flex-1 bg-white text-slate-400 text-[10px] font-black uppercase py-2 rounded-lg border border-slate-200">Cancel</button>
+                                              </div>
+                                            </div>
+                                          ) : (
+                                            <>
+                                              <div className="flex justify-between items-start gap-2">
+                                                <div className="flex flex-wrap gap-1.5">
+                                                  <span className="text-[10px] font-black uppercase text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded tracking-widest">
+                                                    {link.subjects && link.subjects.length > 0 ? link.subjects.join(', ') : link.subject}
+                                                  </span>
+                                                  {linkTerm && (
+                                                    <span className="text-[10px] font-black text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                                                      {linkTerm}
+                                                    </span>
+                                                  )}
+                                                </div>
+                                                <button 
+                                                  onClick={() => togglePublicStatus(link)}
+                                                  className={`text-[10px] font-bold px-2 py-0.5 rounded border transition-colors shrink-0 ${link.isPublic ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-gray-50 text-gray-400 border-gray-100'}`}
+                                                >
+                                                  {link.isPublic ? 'Public' : 'Private'}
+                                                </button>
+                                              </div>
+                                              {(() => {
+                                                const createdTs = getStableCreatedTime(link);
+                                                return createdTs > 0 ? (
+                                                  <div className="text-[10px] font-bold text-slate-500 mt-2">
+                                                    {formatSafeDate(createdTs)} {formatSafeTimeString(createdTs, { hour: '2-digit', minute: '2-digit' })}
+                                                  </div>
+                                                ) : null;
+                                              })()}
+                                              <h4 className="font-bold text-gray-900 mt-1 line-clamp-2">{link.title}</h4>
+                                              <div className="mt-4 flex justify-between items-center">
+                                                 <div className="flex gap-1">
+                                                    <button onClick={() => startEdit(link)} className="text-gray-400 hover:text-blue-600 p-1.5 hover:bg-blue-50 rounded-lg text-xs font-bold">Edit</button>
+                                                    <button onClick={() => handleDelete(link.id)} className="text-gray-400 hover:text-red-600 p-1.5 hover:bg-red-50 rounded-lg"><Trash2 size={14} /></button>
+                                                 </div>
+                                              </div>
+                                            </>
+                                          )}
                                        </div>
                                     </div>
-                                  </>
-                                )}
-                             </div>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
                         );
                       })}
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )
-        ) : (
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()
+            ) : (
               <div className="space-y-8">
                 {(() => {
                   const postFolders: { [key: string]: any[] } = {};
@@ -1272,7 +1477,7 @@ export default function Youtube() {
                     postFolders[f].push(post);
                   });
 
-                  if (Object.keys(postFolders).length === 0) {
+                  if (gradePosts.length === 0) {
                     return (
                       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-12 text-center text-gray-500">
                         No web posts created for this grade yet.
@@ -1280,109 +1485,141 @@ export default function Youtube() {
                     );
                   }
 
-                  return Object.keys(postFolders).sort((a, b) => {
-                    return compareFoldersByNumberAndCreatedDate(a, postFolders[a], b, postFolders[b]);
-                  }).map(folderName => {
-                    const createdTime = getFolderStableCreatedTime(postFolders[folderName]);
+                  const postTermSections: Array<[string | null, Record<string, any[]>]> = shouldGroupPostsByTerm
+                    ? Object.entries(groupByTermAndFolder(gradePosts)).sort(([tA], [tB]) => compareTerms(tA, tB))
+                    : [[selectedAdminTerm !== "All" ? selectedAdminTerm : null, postFolders]];
+
+                  return postTermSections.map(([sectionTerm, sectionPostFolders]) => {
+                    const sectionPostCount = Object.values(sectionPostFolders).reduce((acc, arr) => acc + arr.length, 0);
                     return (
-                      <div key={folderName} className="space-y-4">
-                        <div className="flex items-center justify-between border-b pb-2 text-indigo-900">
-                          <div className="flex items-center gap-2">
-                            <Folder size={20} className="text-indigo-600" />
-                            <div>
-                              {createdTime > 0 && (
-                                <p className="text-[10px] text-slate-500 font-bold uppercase mb-1">
-                                  உருவாக்கப்பட்ட திகதி: {formatSafeDate(createdTime)} {formatSafeTimeString(createdTime, { hour: '2-digit', minute: '2-digit' })}
-                                </p>
-                              )}
-                              <h3 className="text-lg font-black uppercase tracking-wider">{folderName}</h3>
+                      <div key={sectionTerm || 'all-posts'} className="space-y-6">
+                        {shouldGroupPostsByTerm && sectionTerm && (
+                          <div className="flex items-center justify-between bg-amber-50 border border-amber-200 px-4 py-3 rounded-2xl">
+                            <div className="flex items-center gap-2.5">
+                              <span className="w-2.5 h-6 bg-amber-500 rounded-full"></span>
+                              <h3 className="text-base font-black text-amber-950">{getTermDisplayLabel(sectionTerm)}</h3>
                             </div>
+                            <span className="text-xs font-black text-amber-800 bg-white px-2.5 py-1 rounded-lg border border-amber-200">
+                              {Object.keys(sectionPostFolders).length} Folders · {sectionPostCount} Posts
+                            </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteFolder(folderName)}
-                            className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                            title="Delete Folder"
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        {[...postFolders[folderName]].sort(compareLessonsByNumberAndCreatedDate).map(post => (
+                        )}
+                        {Object.keys(sectionPostFolders).sort((a, b) => {
+                          return compareFoldersByNumberAndCreatedDate(a, sectionPostFolders[a], b, sectionPostFolders[b]);
+                        }).map(folderName => {
+                          const createdTime = getFolderStableCreatedTime(sectionPostFolders[folderName]);
+                          return (
+                            <div key={`${sectionTerm || 'all'}::${folderName}`} className="space-y-4">
+                              <div className="flex items-center justify-between border-b pb-2 text-indigo-900">
+                                <div className="flex items-center gap-2">
+                                  <Folder size={20} className="text-indigo-600" />
+                                  <div>
+                                    {createdTime > 0 && (
+                                      <p className="text-[10px] text-slate-500 font-bold uppercase mb-1">
+                                        உருவாக்கப்பட்ட திகதி: {formatSafeDate(createdTime)} {formatSafeTimeString(createdTime, { hour: '2-digit', minute: '2-digit' })}
+                                      </p>
+                                    )}
+                                    <h3 className="text-lg font-black uppercase tracking-wider">{folderName}</h3>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteFolder(folderName, sectionTerm || undefined)}
+                                  className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                                  title="Delete Folder"
+                                >
+                                  <Trash2 size={16} />
+                                </button>
+                              </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                              {[...sectionPostFolders[folderName]].sort(compareLessonsByNumberAndCreatedDate).map(post => (
                           <div key={post.id} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 hover:shadow-md transition-all group">
                             {editingId === post.id ? (
                                <div className="space-y-4 bg-slate-50 p-5 rounded-2xl border border-slate-100">
-                                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                     <div>
-                                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Subject</label>
-                                        {(editFormData.grade === "தரம் 11" || editFormData.grade === "தரம் 10") ? (
-                                          <div className="space-y-1.5 p-2 bg-white border rounded-lg max-h-32 overflow-y-auto">
-                                            {subjectOptions.map(sub => {
-                                              const isChecked = editFormData.subjects ? editFormData.subjects.includes(sub) : (editFormData.subject === sub);
-                                              return (
-                                                <label key={sub} className="flex items-center space-x-2 text-[11px] font-bold text-slate-700 cursor-pointer">
-                                                  <input 
-                                                    type="checkbox"
-                                                    checked={isChecked}
-                                                    onChange={(e) => {
-                                                      let updatedSubjects = editFormData.subjects ? [...editFormData.subjects] : (editFormData.subject ? [editFormData.subject] : []);
-                                                      if (e.target.checked) {
-                                                        if (!updatedSubjects.includes(sub)) updatedSubjects.push(sub);
-                                                      } else {
-                                                        updatedSubjects = updatedSubjects.filter(item => item !== sub);
-                                                      }
-                                                      setEditFormData({
-                                                        ...editFormData,
-                                                        subjects: updatedSubjects,
-                                                        subject: updatedSubjects[0] || ''
-                                                      });
-                                                    }}
-                                                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-3.5 h-3.5 cursor-pointer"
-                                                  />
-                                                  <span>{sub}</span>
-                                                </label>
-                                              );
-                                            })}
-                                          </div>
-                                        ) : (
-                                          <select 
-                                            value={editFormData.subject}
-                                            onChange={(e) => setEditFormData({...editFormData, subject: e.target.value})}
-                                            className="w-full text-xs border rounded-xl px-3 py-2 bg-white font-medium"
-                                          >
-                                            <option value="">Select Subject...</option>
-                                            {subjectOptions.map(s => (
-                                              <option key={s} value={s}>{s}</option>
-                                            ))}
-                                          </select>
-                                        )}
-                                     </div>
-                                     <div>
-                                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Folder</label>
-                                        <select 
-                                          value={editFormData.folder}
-                                          onChange={(e) => setEditFormData({...editFormData, folder: e.target.value})}
-                                          className="w-full text-xs border rounded-xl px-3 py-2 bg-white"
-                                        >
-                                          <option value="">Select Folder...</option>
-                                          {tabFolders.map(f => (
-                                            <option key={f} value={f}>{f}</option>
-                                          ))}
-                                        </select>
-                                     </div>
-                                     <div>
-                                        <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Grade / Public</label>
-                                        <select 
-                                          value={editFormData.grade}
-                                          onChange={(e) => setEditFormData({...editFormData, grade: e.target.value, isPublic: e.target.value === "Public"})}
-                                          className="w-full text-xs border rounded-xl px-3 py-2 bg-white font-bold"
-                                        >
-                                          {GRADES.map(g => (
-                                            <option key={g} value={g === "Public (All Students)" ? "Public" : g}>{g}</option>
-                                          ))}
-                                        </select>
-                                     </div>
-                                  </div>
+                                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                                      <div>
+                                         <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Subject</label>
+                                         {(editFormData.grade === "தரம் 11" || editFormData.grade === "தரம் 10") ? (
+                                           <div className="space-y-1.5 p-2 bg-white border rounded-lg max-h-32 overflow-y-auto">
+                                             {subjectOptions.map(sub => {
+                                               const isChecked = editFormData.subjects ? editFormData.subjects.includes(sub) : (editFormData.subject === sub);
+                                               return (
+                                                 <label key={sub} className="flex items-center space-x-2 text-[11px] font-bold text-slate-700 cursor-pointer">
+                                                   <input 
+                                                     type="checkbox"
+                                                     checked={isChecked}
+                                                     onChange={(e) => {
+                                                       let updatedSubjects = editFormData.subjects ? [...editFormData.subjects] : (editFormData.subject ? [editFormData.subject] : []);
+                                                       if (e.target.checked) {
+                                                         if (!updatedSubjects.includes(sub)) updatedSubjects.push(sub);
+                                                       } else {
+                                                         updatedSubjects = updatedSubjects.filter(item => item !== sub);
+                                                       }
+                                                       setEditFormData({
+                                                         ...editFormData,
+                                                         subjects: updatedSubjects,
+                                                         subject: updatedSubjects[0] || ''
+                                                       });
+                                                     }}
+                                                     className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-3.5 h-3.5 cursor-pointer"
+                                                   />
+                                                   <span>{sub}</span>
+                                                 </label>
+                                               );
+                                             })}
+                                           </div>
+                                         ) : (
+                                           <select 
+                                             value={editFormData.subject}
+                                             onChange={(e) => setEditFormData({...editFormData, subject: e.target.value})}
+                                             className="w-full text-xs border rounded-xl px-3 py-2 bg-white font-medium"
+                                           >
+                                             <option value="">Select Subject...</option>
+                                             {subjectOptions.map(s => (
+                                               <option key={s} value={s}>{s}</option>
+                                             ))}
+                                           </select>
+                                         )}
+                                      </div>
+                                      <div>
+                                         <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Folder</label>
+                                         <select 
+                                           value={editFormData.folder}
+                                           onChange={(e) => setEditFormData({...editFormData, folder: e.target.value})}
+                                           className="w-full text-xs border rounded-xl px-3 py-2 bg-white"
+                                         >
+                                           <option value="">Select Folder...</option>
+                                           {tabFolders.map(f => (
+                                             <option key={f} value={f}>{f}</option>
+                                           ))}
+                                         </select>
+                                      </div>
+                                      <div>
+                                         <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">தவணை (Term)</label>
+                                         <select
+                                           value={normalizeTermLabel(editFormData.term)}
+                                           onChange={(e) => setEditFormData({ ...editFormData, term: e.target.value })}
+                                           className="w-full text-xs border border-amber-200 rounded-xl px-3 py-2 bg-white font-bold"
+                                         >
+                                           <option value="">பொதுவானவை (No Term)</option>
+                                           {termOptions.map(t => (
+                                             <option key={t} value={t}>{getTermDisplayLabel(t)}</option>
+                                           ))}
+                                         </select>
+                                      </div>
+                                      <div>
+                                         <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Grade / Public</label>
+                                         <select 
+                                           value={editFormData.grade}
+                                           onChange={(e) => setEditFormData({...editFormData, grade: e.target.value, isPublic: e.target.value === "Public"})}
+                                           className="w-full text-xs border rounded-xl px-3 py-2 bg-white font-bold"
+                                         >
+                                           {GRADES.map(g => (
+                                             <option key={g} value={g === "Public (All Students)" ? "Public" : g}>{g}</option>
+                                           ))}
+                                         </select>
+                                      </div>
+                                   </div>
                                   <div className="space-y-2">
                                     <label className="block text-[10px] font-bold text-slate-400 uppercase">Featured Image URL</label>
                                     <input 
@@ -1429,17 +1666,22 @@ export default function Youtube() {
                                    ) : null;
                                  })()}
                                 <div className="flex justify-between items-start mb-4">
-                                  <div className="flex items-center gap-2">
-                                     <span className="text-[10px] font-black uppercase text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded tracking-widest">
-                                        {post.subjects && post.subjects.length > 0 ? post.subjects.join(', ') : post.subject}
-                                     </span>
-                                     <button 
-                                       onClick={() => togglePublicStatus(post)}
-                                       className={`text-[10px] font-bold px-2 py-0.5 rounded border transition-colors ${post.isPublic ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-gray-50 text-gray-400 border-gray-100'}`}
-                                     >
-                                       {post.isPublic ? 'Public' : 'Private'}
-                                     </button>
-                                  </div>
+                                   <div className="flex flex-wrap items-center gap-2">
+                                      <span className="text-[10px] font-black uppercase text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded tracking-widest">
+                                         {post.subjects && post.subjects.length > 0 ? post.subjects.join(', ') : post.subject}
+                                      </span>
+                                      {getItemTerm(post) && (
+                                        <span className="text-[10px] font-black text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                                          {getItemTerm(post)}
+                                        </span>
+                                      )}
+                                      <button 
+                                        onClick={() => togglePublicStatus(post)}
+                                        className={`text-[10px] font-bold px-2 py-0.5 rounded border transition-colors ${post.isPublic ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-gray-50 text-gray-400 border-gray-100'}`}
+                                      >
+                                        {post.isPublic ? 'Public' : 'Private'}
+                                      </button>
+                                   </div>
                                   <div className="flex gap-2">
                                     <button 
                                       onClick={() => {
@@ -1484,6 +1726,9 @@ export default function Youtube() {
                         ))}
                       </div>
                     </div>
+                        );
+                        })}
+                      </div>
                     );
                   });
                 })()}

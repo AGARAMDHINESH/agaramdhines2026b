@@ -82,6 +82,10 @@ import {
   getFolderStableCreatedTime,
   compareLessonsByNumberAndCreatedDate,
   compareFoldersByNumberAndCreatedDate,
+  UNASSIGNED_TERM_LABEL,
+  getItemTerm,
+  getTermDisplayLabel,
+  compareTerms,
 } from "../../lib/lessonOrder";
 import OfficialReportCard, { ReportCardData, generateSingleStudentPdf } from "../../components/OfficialReportCard";
 
@@ -168,6 +172,7 @@ export default function StudentDashboard() {
   const [selectedMaterialSubject, setSelectedMaterialSubject] = useState<string | null>(null);
   const [materialCategoryFilter, setMaterialCategoryFilter] = useState<string>("ALL");
   const [selectedELearningSubject, setSelectedELearningSubject] = useState<string>("All");
+  const [selectedELearningTerm, setSelectedELearningTerm] = useState<string>("All");
   const [showAccessBlockedModal, setShowAccessBlockedModal] = useState(false);
   const [videoSearchQuery, setVideoSearchQuery] = useState("");
   const [videoViewMode, setVideoViewMode] = useState<"grid" | "list">("grid");
@@ -3125,12 +3130,54 @@ export default function StudentDashboard() {
             });
           };
 
-          const filteredYoutubeLinks = youtubeLinks.filter((link: any) => 
-            isELearningSubjectMatch(link.subject, link.subjects, selectedELearningSubject)
+          const activeTabSourceItems = eLearningType === 'videos' ? youtubeLinks : webPosts;
+          const activeTabEnrolledItems = activeTabSourceItems.filter((item: any) =>
+            isELearningSubjectMatch(item.subject, item.subjects, "All")
+          );
+          const hasAnyTerms = activeTabEnrolledItems.some((item: any) => !!getItemTerm(item));
+          const availableELearningTerms = hasAnyTerms
+            ? Array.from(
+                new Set(
+                  activeTabEnrolledItems.map(
+                    (item: any) => getItemTerm(item) || UNASSIGNED_TERM_LABEL
+                  )
+                )
+              ).sort(compareTerms)
+            : [];
+          const effectiveELearningTerm =
+            selectedELearningTerm !== "All" && availableELearningTerms.includes(selectedELearningTerm)
+              ? selectedELearningTerm
+              : "All";
+          const shouldGroupByTerm = hasAnyTerms && effectiveELearningTerm === "All";
+
+          const matchesActiveTerm = (item: any) => {
+            if (!hasAnyTerms || effectiveELearningTerm === "All") return true;
+            return (getItemTerm(item) || UNASSIGNED_TERM_LABEL) === effectiveELearningTerm;
+          };
+
+          const termScopedItems = activeTabEnrolledItems.filter(matchesActiveTerm);
+          const subjectsInCurrentTerm = hasAnyTerms
+            ? activeELearningSubjects.filter((sub: string) =>
+                termScopedItems.some((item: any) =>
+                  isELearningSubjectMatch(item.subject, item.subjects, sub)
+                )
+              )
+            : activeELearningSubjects;
+          const termVisibleSubjects =
+            subjectsInCurrentTerm.length > 0 ? subjectsInCurrentTerm : activeELearningSubjects;
+          const effectiveELearningSubject =
+            selectedELearningSubject !== "All" && termVisibleSubjects.includes(selectedELearningSubject)
+              ? selectedELearningSubject
+              : "All";
+
+          const filteredYoutubeLinks = youtubeLinks.filter((link: any) =>
+            matchesActiveTerm(link) &&
+            isELearningSubjectMatch(link.subject, link.subjects, effectiveELearningSubject)
           );
 
-          const filteredWebPosts = webPosts.filter((post: any) => 
-            isELearningSubjectMatch(post.subject, post.subjects, selectedELearningSubject)
+          const filteredWebPosts = webPosts.filter((post: any) =>
+            matchesActiveTerm(post) &&
+            isELearningSubjectMatch(post.subject, post.subjects, effectiveELearningSubject)
           );
 
           return (
@@ -3162,6 +3209,83 @@ export default function StudentDashboard() {
                   </div>
                 </div>
 
+                {/* Term Selection Header / Filter Bar */}
+                {hasAnyTerms && (
+                  <div className="bg-amber-50/80 border border-amber-200 rounded-2xl p-4 sm:p-5 mb-5 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <Calendar size={18} className="text-amber-600" />
+                          <h3 className="font-bold text-amber-950 text-base">Select Term / தவணையைத் தெரிவுசெய்க</h3>
+                        </div>
+                        <p className="text-xs text-amber-800/80 mt-0.5">
+                          தவணையைத் தெரிவுசெய்து அந்தத் தவணைக்குரிய பாடங்கள் மற்றும் வீடியோக்களைப் பாருங்கள்.
+                        </p>
+                      </div>
+                      {effectiveELearningTerm !== "All" && (
+                        <button
+                          onClick={() => {
+                            setSelectedELearningTerm("All");
+                            setSelectedELearningSubject("All");
+                          }}
+                          className="text-xs font-bold text-amber-700 hover:underline self-start sm:self-auto"
+                        >
+                          அனைத்து தவணைகளும் காட்டு
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2.5 pt-0.5">
+                      <button
+                        onClick={() => {
+                          setSelectedELearningTerm("All");
+                          setSelectedELearningSubject("All");
+                        }}
+                        className={`px-4 py-2 rounded-xl border-2 text-xs font-black transition-all flex items-center gap-2 ${
+                          effectiveELearningTerm === "All"
+                            ? "border-amber-600 bg-amber-600 text-white shadow-sm"
+                            : "border-amber-200 bg-white text-amber-900 hover:border-amber-400"
+                        }`}
+                      >
+                        <span>அனைத்து தவணைகளும்</span>
+                        <span className={`px-1.5 py-0.5 rounded-md text-[10px] ${
+                          effectiveELearningTerm === "All" ? "bg-white/20 text-white" : "bg-amber-100 text-amber-800"
+                        }`}>
+                          {activeTabEnrolledItems.length}
+                        </span>
+                      </button>
+
+                      {availableELearningTerms.map((termKey: string) => {
+                        const count = activeTabEnrolledItems.filter(
+                          (item: any) => (getItemTerm(item) || UNASSIGNED_TERM_LABEL) === termKey
+                        ).length;
+                        const isTermSelected = effectiveELearningTerm === termKey;
+                        return (
+                          <button
+                            key={termKey}
+                            onClick={() => {
+                              setSelectedELearningTerm(termKey);
+                              setSelectedELearningSubject("All");
+                            }}
+                            className={`px-4 py-2 rounded-xl border-2 text-xs font-black transition-all flex items-center gap-2 ${
+                              isTermSelected
+                                ? "border-amber-600 bg-amber-600 text-white shadow-sm"
+                                : "border-amber-200 bg-white text-amber-900 hover:border-amber-400"
+                            }`}
+                          >
+                            <span>{getTermDisplayLabel(termKey)}</span>
+                            <span className={`px-1.5 py-0.5 rounded-md text-[10px] ${
+                              isTermSelected ? "bg-white/20 text-white" : "bg-amber-100 text-amber-800"
+                            }`}>
+                              {count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Subject Selection Header / Filter Bar */}
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 sm:p-5 mb-8 space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -3171,14 +3295,16 @@ export default function StudentDashboard() {
                         <h3 className="font-bold text-slate-800 text-base">Select Subject / பாடத்தைத் தெரிவுசெய்க</h3>
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Displaying video recordings and web posts for your enrolled subject.
+                        {hasAnyTerms && effectiveELearningTerm !== "All"
+                          ? `${getTermDisplayLabel(effectiveELearningTerm)} - உரிய பாடங்கள் (${termVisibleSubjects.length})`
+                          : "Displaying video recordings and web posts for your enrolled subject."}
                       </p>
                     </div>
                     
                     {/* Subject Dropdown Selector */}
                     <div className="flex items-center gap-2">
                       <select
-                        value={selectedELearningSubject}
+                        value={effectiveELearningSubject}
                         onChange={(e) => {
                           setSelectedELearningSubject(e.target.value);
                           if (e.target.value !== "All") {
@@ -3187,10 +3313,10 @@ export default function StudentDashboard() {
                         }}
                         className="bg-white border-2 border-indigo-200 text-slate-800 text-sm font-bold rounded-xl px-4 py-2 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 shadow-sm cursor-pointer"
                       >
-                        {activeELearningSubjects.length > 1 && (
+                        {termVisibleSubjects.length > 1 && (
                           <option value="All">அனைத்துப் பாடங்களும் (All Subjects)</option>
                         )}
-                        {activeELearningSubjects.map((sub: string) => (
+                        {termVisibleSubjects.map((sub: string) => (
                           <option key={sub} value={sub}>{sub}</option>
                         ))}
                       </select>
@@ -3198,25 +3324,30 @@ export default function StudentDashboard() {
                   </div>
 
                   {/* Subject Boxes / Cards */}
-                  {activeELearningSubjects.length > 0 && (
+                  {termVisibleSubjects.length > 0 && (
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 pt-1">
-                      {activeELearningSubjects.length > 1 && (
+                      {termVisibleSubjects.length > 1 && (
                         <button
                           onClick={() => setSelectedELearningSubject("All")}
                           className={`p-3 rounded-2xl border-2 text-left transition-all flex flex-col justify-between ${
-                            selectedELearningSubject === "All"
+                            effectiveELearningSubject === "All"
                               ? "border-indigo-600 bg-indigo-600 text-white shadow-md font-bold"
                               : "border-slate-200 bg-white text-slate-700 hover:border-indigo-300"
                           }`}
                         >
                           <span className="text-xs font-black">All Subjects</span>
-                          <span className="text-[10px] opacity-80 mt-2 font-medium">அனைத்தும்</span>
+                          <span className="text-[10px] opacity-80 mt-2 font-medium">
+                            அனைத்தும் ({termScopedItems.length})
+                          </span>
                         </button>
                       )}
                       
-                      {activeELearningSubjects.map((sub: string) => {
+                      {termVisibleSubjects.map((sub: string) => {
                         const color = getSubjectColorClasses(sub);
-                        const isSelected = selectedELearningSubject === sub || (activeELearningSubjects.length === 1 && selectedELearningSubject === "All");
+                        const isSelected = effectiveELearningSubject === sub || (termVisibleSubjects.length === 1 && effectiveELearningSubject === "All");
+                        const subItemCount = termScopedItems.filter((item: any) =>
+                          isELearningSubjectMatch(item.subject, item.subjects, sub)
+                        ).length;
                         return (
                           <button
                             key={sub}
@@ -3235,7 +3366,7 @@ export default function StudentDashboard() {
                               <span className="text-xs font-black leading-snug line-clamp-2">{sub}</span>
                             </div>
                             <span className={`text-[10px] mt-2 font-semibold ${isSelected ? "text-indigo-100" : "opacity-75"}`}>
-                              {isSelected ? "Selected ✓" : "Click to view"}
+                              {isSelected ? `Selected ✓ (${subItemCount})` : `${subItemCount} ${eLearningType === 'videos' ? 'Videos' : 'Posts'}`}
                             </span>
                           </button>
                         );
@@ -3244,17 +3375,25 @@ export default function StudentDashboard() {
                   )}
 
                   {/* Active Selection Badge */}
-                  <div className="flex items-center justify-between bg-white px-4 py-2.5 rounded-xl border border-indigo-100 text-xs font-bold text-slate-700 shadow-sm">
-                    <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-4 py-2.5 rounded-xl border border-indigo-100 text-xs font-bold text-slate-700 shadow-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {hasAnyTerms && (
+                        <span className="bg-amber-100 text-amber-900 px-3 py-1 rounded-lg font-black flex items-center gap-1.5">
+                          <Calendar size={13} className="text-amber-700" />
+                          {effectiveELearningTerm === "All"
+                            ? "அனைத்து தவணைகளும்"
+                            : getTermDisplayLabel(effectiveELearningTerm)}
+                        </span>
+                      )}
                       <span className="text-slate-400">Selected Subject:</span>
                       <span className="bg-indigo-100 text-indigo-800 px-3 py-1 rounded-lg font-black flex items-center gap-1.5">
                         <CheckCircle2 size={14} className="text-indigo-600" />
-                        {activeELearningSubjects.length === 1
-                          ? activeELearningSubjects[0]
-                          : (selectedELearningSubject === "All" ? "அனைத்துப் பாடங்களும் (All Subjects)" : selectedELearningSubject)}
+                        {termVisibleSubjects.length === 1
+                          ? termVisibleSubjects[0]
+                          : (effectiveELearningSubject === "All" ? "அனைத்துப் பாடங்களும் (All Subjects)" : effectiveELearningSubject)}
                       </span>
                     </div>
-                    {activeELearningSubjects.length > 1 && selectedELearningSubject !== "All" && (
+                    {termVisibleSubjects.length > 1 && effectiveELearningSubject !== "All" && (
                       <button 
                         onClick={() => setSelectedELearningSubject("All")}
                         className="text-xs font-bold text-indigo-600 hover:underline"
@@ -3293,21 +3432,21 @@ export default function StudentDashboard() {
                         {/* View Mode & Expand All */}
                         <div className="flex items-center justify-between sm:justify-end gap-2">
                           {(() => {
-                            const groupedFoldersMap: Record<string, any[]> = filteredYoutubeLinks.reduce((acc: any, link: any) => {
+                            const folderKeySet = new Set<string>();
+                            filteredYoutubeLinks.forEach((link: any) => {
                               const folder = link.folder || "இன்னும் வகைப்படுத்தப்படவில்லை (Uncategorized)";
-                              if (!acc[folder]) acc[folder] = [];
-                              acc[folder].push(link);
-                              return acc;
-                            }, {});
-                            const allFolders = Object.keys(groupedFoldersMap);
-                            const allExpanded = allFolders.length > 0 && allFolders.every(f => expandedFolders[f] !== false);
+                              const tKey = getItemTerm(link) || UNASSIGNED_TERM_LABEL;
+                              folderKeySet.add(shouldGroupByTerm ? `${tKey}::${folder}` : folder);
+                            });
+                            const allFolderKeys = Array.from(folderKeySet);
+                            const allExpanded = allFolderKeys.length > 0 && allFolderKeys.every(k => expandedFolders[k] !== false);
 
                             return (
                               <button
                                 onClick={() => {
                                   const nextState: Record<string, boolean> = {};
-                                  allFolders.forEach(f => {
-                                    nextState[f] = !allExpanded;
+                                  allFolderKeys.forEach(k => {
+                                    nextState[k] = !allExpanded;
                                   });
                                   setExpandedFolders(nextState);
                                 }}
@@ -3348,34 +3487,387 @@ export default function StudentDashboard() {
                     ) : (() => {
                       const searchLower = videoSearchQuery.toLowerCase().trim();
 
-                      // Group links by folder
-                      const grouped: Record<string, any[]> = filteredYoutubeLinks.reduce((acc: any, link: any) => {
-                        const folder = link.folder || "இன்னும் வகைப்படுத்தப்படவில்லை (Uncategorized)";
-                        if (!acc[folder]) acc[folder] = [];
-                        acc[folder].push(link);
-                        return acc;
-                      }, {});
+                      const filterAndSortFolders = (items: any[]) => {
+                        const grouped: Record<string, any[]> = items.reduce((acc: any, link: any) => {
+                          const folder = link.folder || "இன்னும் வகைப்படுத்தப்படவில்லை (Uncategorized)";
+                          if (!acc[folder]) acc[folder] = [];
+                          acc[folder].push(link);
+                          return acc;
+                        }, {});
 
-                      // Filter by search query if any
-                      const matchingFolders = Object.entries(grouped).map(([folder, links]) => {
-                        if (!searchLower) return [folder, links] as [string, any[]];
-                        
-                        const folderMatches = folder.toLowerCase().includes(searchLower);
-                        const matchingLinks = (links as any[]).filter((link: any) => {
-                          return (link.title && link.title.toLowerCase().includes(searchLower)) ||
-                            (link.subject && link.subject.toLowerCase().includes(searchLower)) ||
-                            (Array.isArray(link.subjects) && link.subjects.some((s: string) => s.toLowerCase().includes(searchLower)));
-                        });
+                        const matchingFolders = Object.entries(grouped).map(([folder, links]) => {
+                          if (!searchLower) return [folder, links] as [string, any[]];
 
-                        if (folderMatches) {
-                          return [folder, links] as [string, any[]];
-                        } else if (matchingLinks.length > 0) {
-                          return [folder, matchingLinks] as [string, any[]];
+                          const folderMatches = folder.toLowerCase().includes(searchLower);
+                          const matchingLinks = (links as any[]).filter((link: any) => {
+                            return (link.title && link.title.toLowerCase().includes(searchLower)) ||
+                              (link.subject && link.subject.toLowerCase().includes(searchLower)) ||
+                              (getItemTerm(link) && getItemTerm(link).toLowerCase().includes(searchLower)) ||
+                              (Array.isArray(link.subjects) && link.subjects.some((s: string) => s.toLowerCase().includes(searchLower)));
+                          });
+
+                          if (folderMatches) {
+                            return [folder, links] as [string, any[]];
+                          } else if (matchingLinks.length > 0) {
+                            return [folder, matchingLinks] as [string, any[]];
+                          }
+                          return null;
+                        }).filter(Boolean) as [string, any[]][];
+
+                        return matchingFolders.sort(([folderA, linksA]: any, [folderB, linksB]: any) =>
+                          compareFoldersByNumberAndCreatedDate(folderA, linksA, folderB, linksB)
+                        );
+                      };
+
+                      const renderVideoFolderCard = (folder: string, folderLinks: any[], folderKey: string, folderIndex: number) => {
+                        const isExpanded = videoSearchQuery.trim() !== ""
+                          ? (expandedFolders[folderKey] !== false)
+                          : (expandedFolders[folderKey] ?? (folderIndex === 0));
+                        const folderColor = getFolderColor(folder);
+                        const parsed = parseFolderTitle(folder);
+                        const createdTime = getFolderStableCreatedTime(folderLinks);
+
+                        return (
+                          <div
+                            key={folderKey}
+                            className={`bg-white border transition-all duration-200 rounded-2xl overflow-hidden shadow-2xs ${
+                              isExpanded ? `${folderColor.border} ring-1 ring-indigo-500/10 shadow-sm` : 'border-slate-200 hover:border-slate-300'
+                            }`}
+                          >
+                            {/* Sleek Compact Accordion Header */}
+                            <button
+                              onClick={() => setExpandedFolders(prev => ({ ...prev, [folderKey]: !isExpanded }))}
+                              className={`w-full flex items-center justify-between p-3 sm:p-4 text-left transition-colors group ${
+                                isExpanded ? `${folderColor.bg}` : 'hover:bg-slate-50/80 bg-white'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1 pr-2">
+                                <div className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl flex items-center justify-center shrink-0 transition-transform duration-300 ${
+                                  isExpanded
+                                    ? `${folderColor.icon} text-white shadow-md ${folderColor.shadow}`
+                                    : `${folderColor.bg} ${folderColor.text} border ${folderColor.border} group-hover:scale-105`
+                                }`}>
+                                  <Youtube size={20} className={isExpanded ? "scale-110" : ""} />
+                                </div>
+
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                                    {parsed.dayBadge && (
+                                      <span className="bg-indigo-600 text-white text-[10px] sm:text-[11px] font-black px-2 py-0.5 rounded-md shadow-2xs whitespace-nowrap">
+                                        {parsed.dayBadge}
+                                      </span>
+                                    )}
+                                    <h3 className="text-xs sm:text-sm md:text-base font-black text-slate-800 leading-snug line-clamp-1 group-hover:text-indigo-600 transition-colors">
+                                      {parsed.title}
+                                    </h3>
+                                  </div>
+
+                                  <div className="flex items-center gap-2 text-[11px] text-slate-500 font-medium mt-0.5">
+                                    <span className="font-bold text-indigo-600">
+                                      {folderLinks.length} வீடியோக்கள்
+                                    </span>
+                                    {createdTime > 0 && (
+                                      <>
+                                        <span className="text-slate-300">•</span>
+                                        <span className="text-slate-400 line-clamp-1">
+                                          {formatSafeDate(createdTime, { day: 'numeric', month: 'short' })}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                                <span className={`text-[11px] sm:text-xs font-black px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg border ${folderColor.border} ${folderColor.bg} ${folderColor.text} whitespace-nowrap`}>
+                                  {folderLinks.length} Videos
+                                </span>
+                                <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center text-slate-400 group-hover:text-slate-700 transition-transform duration-300 ${
+                                  isExpanded ? 'rotate-180 bg-slate-100 text-slate-700' : ''
+                                }`}>
+                                  <ChevronDown size={16} />
+                                </div>
+                              </div>
+                            </button>
+
+                            <AnimatePresence>
+                              {isExpanded && (
+                                <motion.div
+                                  initial={{ height: 0, opacity: 0 }}
+                                  animate={{ height: 'auto', opacity: 1 }}
+                                  exit={{ height: 0, opacity: 0 }}
+                                  transition={{ duration: 0.3, ease: "easeInOut" }}
+                                  className="overflow-hidden border-t border-slate-100 bg-slate-50/60"
+                                >
+                                  <div className="p-2.5 sm:p-4">
+                                    {videoViewMode === "grid" ? (
+                                      <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
+                                        {[...folderLinks].sort(compareLessonsByNumberAndCreatedDate).map((link: any, index: number) => {
+                                          const videoId = getYouTubeVideoId(link.link);
+                                          const linkTerm = getItemTerm(link);
+
+                                          return (
+                                            <motion.div
+                                              initial={{ opacity: 0, scale: 0.95 }}
+                                              animate={{ opacity: 1, scale: 1 }}
+                                              transition={{ delay: Math.min(index * 0.03, 0.3) }}
+                                              key={link.id || index}
+                                              className="group/item flex flex-col bg-white rounded-xl sm:rounded-2xl overflow-hidden shadow-2xs hover:shadow-md border border-slate-200/90 hover:border-red-400 transition-all duration-200"
+                                            >
+                                              <div
+                                                onClick={() => setActiveWatchVideo(link)}
+                                                className="aspect-[16/10] relative overflow-hidden bg-slate-900 cursor-pointer"
+                                              >
+                                                {videoId ? (
+                                                  <img
+                                                    src={`https://img.youtube.com/vi/${videoId}/hqdefault.jpg`}
+                                                    alt={link.title}
+                                                    className="w-full h-full object-cover transition-transform duration-500 group-hover/item:scale-105"
+                                                    referrerPolicy="no-referrer"
+                                                    loading="lazy"
+                                                  />
+                                                ) : (
+                                                  <div className="w-full h-full flex items-center justify-center text-red-500/30">
+                                                    <Youtube size={32} />
+                                                  </div>
+                                                )}
+
+                                                <div className="absolute top-1.5 left-1.5 z-10">
+                                                  <span className="bg-black/75 backdrop-blur-xs text-white text-[9px] sm:text-[10px] font-black px-1.5 py-0.5 rounded shadow-xs">
+                                                    {String(index + 1).padStart(2, '0')}
+                                                  </span>
+                                                </div>
+
+                                                <div className="absolute top-1.5 right-1.5 z-10 max-w-[55%]">
+                                                  <span className="bg-red-600 text-white text-[8px] sm:text-[9px] font-black px-1.5 py-0.5 rounded shadow-xs tracking-tight line-clamp-1 block truncate">
+                                                    {formatSubjectDisplayName((link.subjects && link.subjects.length > 0 ? link.subjects[0] : link.subject) || "தமிழ்")}
+                                                  </span>
+                                                </div>
+
+                                                <div className="absolute inset-0 bg-black/25 group-hover/item:bg-black/10 transition-colors flex items-center justify-center">
+                                                  <div className="w-8 h-8 sm:w-10 sm:h-10 bg-red-600 rounded-full flex items-center justify-center text-white scale-95 group-hover/item:scale-110 transition-transform shadow-[0_2px_12px_rgba(220,38,38,0.5)] border-2 border-white/30">
+                                                    <Play size={14} className="ml-0.5" fill="currentColor" />
+                                                  </div>
+                                                </div>
+                                              </div>
+
+                                              <div className="p-2 sm:p-3 flex flex-col flex-1 justify-between gap-2">
+                                                <div>
+                                                  {linkTerm && (
+                                                    <span className="inline-block mb-1 bg-amber-100 text-amber-800 border border-amber-200 text-[9px] font-black px-1.5 py-0.5 rounded">
+                                                      {linkTerm}
+                                                    </span>
+                                                  )}
+                                                  <h4
+                                                    onClick={() => setActiveWatchVideo(link)}
+                                                    className="text-[11px] sm:text-xs md:text-sm font-black text-slate-800 leading-snug line-clamp-2 min-h-[1.8rem] sm:min-h-[2.2rem] group-hover/item:text-red-600 transition-colors cursor-pointer"
+                                                    title={link.title}
+                                                  >
+                                                    {link.title}
+                                                  </h4>
+                                                </div>
+
+                                                <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px] sm:text-xs">
+                                                  <a
+                                                    href={link.link}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    onClick={(e) => e.stopPropagation()}
+                                                    className="inline-flex items-center gap-1 font-bold text-red-600 hover:text-red-700 hover:underline"
+                                                  >
+                                                    <Youtube size={13} className="shrink-0" />
+                                                    <span className="text-[10px] sm:text-[11px]">YouTube</span>
+                                                  </a>
+
+                                                  {(() => {
+                                                    const createdTs = getStableCreatedTime(link);
+                                                    return createdTs > 0 ? (
+                                                      <span className="text-[9px] sm:text-[10px] font-semibold text-slate-400">
+                                                        {formatSafeDate(createdTs, { day: 'numeric', month: 'short' })}
+                                                      </span>
+                                                    ) : null;
+                                                  })()}
+                                                </div>
+                                              </div>
+                                            </motion.div>
+                                          );
+                                        })}
+                                      </div>
+                                    ) : (
+                                      <div className="space-y-2">
+                                        {[...folderLinks].sort(compareLessonsByNumberAndCreatedDate).map((link: any, index: number) => {
+                                          const videoId = getYouTubeVideoId(link.link);
+                                          const linkTerm = getItemTerm(link);
+
+                                          return (
+                                            <div
+                                              key={link.id || index}
+                                              className="flex items-center gap-2.5 sm:gap-3 p-2 sm:p-2.5 bg-white rounded-xl sm:rounded-2xl border border-slate-200/90 hover:border-red-400 hover:shadow-xs transition-all"
+                                            >
+                                              <div
+                                                onClick={() => setActiveWatchVideo(link)}
+                                                className="w-20 sm:w-28 aspect-video sm:aspect-square rounded-lg sm:rounded-xl overflow-hidden bg-slate-900 relative shrink-0 cursor-pointer"
+                                              >
+                                                {videoId ? (
+                                                  <img
+                                                    src={`https://img.youtube.com/vi/${videoId}/hqdefault.jpg`}
+                                                    alt={link.title}
+                                                    className="w-full h-full object-cover"
+                                                    referrerPolicy="no-referrer"
+                                                    loading="lazy"
+                                                  />
+                                                ) : (
+                                                  <div className="w-full h-full flex items-center justify-center text-red-500">
+                                                    <Youtube size={20} />
+                                                  </div>
+                                                )}
+                                                <div className="absolute inset-0 bg-black/20 flex items-center justify-center">
+                                                  <div className="w-6 h-6 bg-red-600 rounded-full flex items-center justify-center text-white">
+                                                    <Play size={10} className="ml-0.5" fill="currentColor" />
+                                                  </div>
+                                                </div>
+                                                <span className="absolute bottom-1 left-1 bg-black/70 text-white text-[8px] sm:text-[9px] font-bold px-1 rounded">
+                                                  {String(index + 1).padStart(2, '0')}
+                                                </span>
+                                              </div>
+
+                                              <div className="flex-1 min-w-0">
+                                                <h4
+                                                  onClick={() => setActiveWatchVideo(link)}
+                                                  className="text-xs sm:text-sm font-black text-slate-800 line-clamp-1 cursor-pointer hover:text-red-600"
+                                                  title={link.title}
+                                                >
+                                                  {link.title}
+                                                </h4>
+                                                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                                  {linkTerm && (
+                                                    <span className="text-[9px] font-black bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded border border-amber-200">
+                                                      {linkTerm}
+                                                    </span>
+                                                  )}
+                                                  <span className="text-[10px] text-indigo-600 font-bold line-clamp-1">
+                                                    {(link.subjects && link.subjects.length > 0 ? link.subjects.map(formatSubjectDisplayName).join(', ') : formatSubjectDisplayName(link.subject)) || "E-Learning"}
+                                                  </span>
+                                                  {link.date && parseSafeDate(link.date) && (
+                                                    <>
+                                                      <span className="text-slate-300">•</span>
+                                                      <span className="text-[10px] text-slate-400">
+                                                        {formatSafeDate(link.date, { day: 'numeric', month: 'short' })}
+                                                      </span>
+                                                    </>
+                                                  )}
+                                                </div>
+                                              </div>
+
+                                              <div className="flex items-center gap-1.5 shrink-0">
+                                                <button
+                                                  onClick={() => setActiveWatchVideo(link)}
+                                                  className="p-1.5 sm:px-2.5 sm:py-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-600 text-xs font-bold rounded-lg transition-colors"
+                                                  title="Watch inside app"
+                                                >
+                                                  <Play size={13} />
+                                                </button>
+                                                <a
+                                                  href={link.link}
+                                                  target="_blank"
+                                                  rel="noreferrer"
+                                                  className="p-1.5 sm:px-2.5 sm:py-1.5 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold rounded-lg flex items-center gap-1 transition-colors"
+                                                  title="Open on YouTube"
+                                                >
+                                                  <Youtube size={14} />
+                                                  <span className="hidden sm:inline">YouTube</span>
+                                                </a>
+                                              </div>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          </div>
+                        );
+                      };
+
+                      if (shouldGroupByTerm) {
+                        const termBuckets: Record<string, any[]> = filteredYoutubeLinks.reduce((acc: any, link: any) => {
+                          const tKey = getItemTerm(link) || UNASSIGNED_TERM_LABEL;
+                          if (!acc[tKey]) acc[tKey] = [];
+                          acc[tKey].push(link);
+                          return acc;
+                        }, {});
+                        const termSections = Object.entries(termBuckets)
+                          .sort(([a], [b]) => compareTerms(a, b))
+                          .map(([termKey, links]) => ({
+                            termKey,
+                            links,
+                            folders: filterAndSortFolders(links),
+                          }))
+                          .filter(sec => sec.folders.length > 0);
+
+                        if (termSections.length === 0) {
+                          return (
+                            <div className="text-center py-10 text-slate-500 bg-slate-50 rounded-2xl border border-slate-200">
+                              <Search className="mx-auto h-10 w-10 text-slate-300 mb-2" />
+                              <p className="font-bold text-sm text-slate-700">தேடலுக்குப் பொருத்தமான வீடியோக்கள் இல்லை</p>
+                              <p className="text-xs text-slate-400 mt-1">"{videoSearchQuery}" தொடர்பான பதிவுகள் கிடைக்கவில்லை.</p>
+                              <button
+                                onClick={() => setVideoSearchQuery("")}
+                                className="mt-3 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 rounded-xl text-xs font-bold"
+                              >
+                                தேடலை அழிக்க (Clear Search)
+                              </button>
+                            </div>
+                          );
                         }
-                        return null;
-                      }).filter(Boolean) as [string, any[]][];
 
-                      if (matchingFolders.length === 0) {
+                        return (
+                          <div className="space-y-6">
+                            {termSections.map(({ termKey, folders }, sectionIdx) => {
+                              const totalVideos = folders.reduce((sum, [, fl]) => sum + fl.length, 0);
+                              return (
+                                <div key={termKey} className="rounded-2xl border-2 border-amber-200 bg-amber-50/30 p-3 sm:p-4 space-y-3.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-amber-200/80">
+                                    <div className="flex items-center gap-2.5">
+                                      <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-amber-500 text-white shadow-xs">
+                                        <Calendar size={16} />
+                                      </span>
+                                      <div>
+                                        <h3 className="text-sm sm:text-base font-black text-amber-950">
+                                          {getTermDisplayLabel(termKey)}
+                                        </h3>
+                                        <p className="text-[11px] font-semibold text-amber-700">
+                                          {folders.length} Folders • {totalVideos} Videos
+                                        </p>
+                                      </div>
+                                    </div>
+                                    <button
+                                      onClick={() => {
+                                        setSelectedELearningTerm(termKey);
+                                        setSelectedELearningSubject("All");
+                                      }}
+                                      className="text-[11px] font-black text-amber-800 bg-white hover:bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-xl transition-colors"
+                                    >
+                                      இந்த தவணை மட்டும் பார்க்க →
+                                    </button>
+                                  </div>
+
+                                  <div className="space-y-3.5">
+                                    {folders.map(([folder, folderLinks], folderIdx) =>
+                                      renderVideoFolderCard(folder, folderLinks, `${termKey}::${folder}`, sectionIdx === 0 ? folderIdx : -1)
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      }
+
+                      const sortedFolders = filterAndSortFolders(filteredYoutubeLinks);
+                      if (sortedFolders.length === 0) {
                         return (
                           <div className="text-center py-10 text-slate-500 bg-slate-50 rounded-2xl border border-slate-200">
                             <Search className="mx-auto h-10 w-10 text-slate-300 mb-2" />
@@ -3391,288 +3883,11 @@ export default function StudentDashboard() {
                         );
                       }
 
-                      // Sort folders stably by number prefix and original creation date
-                      const sortedFolders = matchingFolders.sort(([folderA, linksA]: any, [folderB, linksB]: any) => {
-                        return compareFoldersByNumberAndCreatedDate(folderA, linksA, folderB, linksB);
-                      });
-
                       return (
                         <div className="space-y-3.5">
-                          {sortedFolders.map(([folder, folderLinks]: [string, any], folderIndex: number) => {
-                            // First folder defaults open, or if searching default open, or check user toggle
-                            const isExpanded = videoSearchQuery.trim() !== "" 
-                              ? (expandedFolders[folder] !== false)
-                              : (expandedFolders[folder] ?? (folderIndex === 0));
-                            const folderColor = getFolderColor(folder);
-                            const parsed = parseFolderTitle(folder);
-                            const createdTime = getFolderStableCreatedTime(folderLinks);
-
-                            return (
-                              <div 
-                                key={folder} 
-                                className={`bg-white border transition-all duration-200 rounded-2xl overflow-hidden shadow-2xs ${
-                                  isExpanded ? `${folderColor.border} ring-1 ring-indigo-500/10 shadow-sm` : 'border-slate-200 hover:border-slate-300'
-                                }`}
-                              >
-                                {/* Sleek Compact Accordion Header */}
-                                <button 
-                                  onClick={() => setExpandedFolders(prev => ({ ...prev, [folder]: !isExpanded }))}
-                                  className={`w-full flex items-center justify-between p-3 sm:p-4 text-left transition-colors group ${
-                                    isExpanded ? `${folderColor.bg}` : 'hover:bg-slate-50/80 bg-white'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1 pr-2">
-                                    {/* Icon Badge */}
-                                    <div className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl flex items-center justify-center shrink-0 transition-transform duration-300 ${
-                                      isExpanded 
-                                        ? `${folderColor.icon} text-white shadow-md ${folderColor.shadow}` 
-                                        : `${folderColor.bg} ${folderColor.text} border ${folderColor.border} group-hover:scale-105`
-                                    }`}>
-                                      <Youtube size={20} className={isExpanded ? "scale-110" : ""} />
-                                    </div>
-
-                                    {/* Title & Metadata */}
-                                    <div className="min-w-0 flex-1">
-                                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                                        {parsed.dayBadge && (
-                                          <span className="bg-indigo-600 text-white text-[10px] sm:text-[11px] font-black px-2 py-0.5 rounded-md shadow-2xs whitespace-nowrap">
-                                            {parsed.dayBadge}
-                                          </span>
-                                        )}
-                                        <h3 className="text-xs sm:text-sm md:text-base font-black text-slate-800 leading-snug line-clamp-1 group-hover:text-indigo-600 transition-colors">
-                                          {parsed.title}
-                                        </h3>
-                                      </div>
-
-                                      <div className="flex items-center gap-2 text-[11px] text-slate-500 font-medium mt-0.5">
-                                        <span className="font-bold text-indigo-600">
-                                          {folderLinks.length} வீடியோக்கள்
-                                        </span>
-                                        {createdTime > 0 && (
-                                          <>
-                                            <span className="text-slate-300">•</span>
-                                            <span className="text-slate-400 line-clamp-1">
-                                              {formatSafeDate(createdTime, { day: 'numeric', month: 'short' })}
-                                            </span>
-                                          </>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </div>
-
-                                  {/* Right side: Video count pill & Chevron */}
-                                  <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-                                    <span className={`text-[11px] sm:text-xs font-black px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg border ${folderColor.border} ${folderColor.bg} ${folderColor.text} whitespace-nowrap`}>
-                                      {folderLinks.length} Videos
-                                    </span>
-                                    <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center text-slate-400 group-hover:text-slate-700 transition-transform duration-300 ${
-                                      isExpanded ? 'rotate-180 bg-slate-100 text-slate-700' : ''
-                                    }`}>
-                                      <ChevronDown size={16} />
-                                    </div>
-                                  </div>
-                                </button>
-
-                                {/* Accordion Content: Compact Square Video Grid */}
-                                <AnimatePresence>
-                                  {isExpanded && (
-                                    <motion.div
-                                      initial={{ height: 0, opacity: 0 }}
-                                      animate={{ height: 'auto', opacity: 1 }}
-                                      exit={{ height: 0, opacity: 0 }}
-                                      transition={{ duration: 0.3, ease: "easeInOut" }}
-                                      className="overflow-hidden border-t border-slate-100 bg-slate-50/60"
-                                    >
-                                      <div className="p-2.5 sm:p-4">
-                                        {videoViewMode === "grid" ? (
-                                          /* 2 Columns on Mobile, 3 on Tablet, 4 on Desktop: Square-ish Compact Cards */
-                                          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
-                                            {[...folderLinks].sort(compareLessonsByNumberAndCreatedDate).map((link: any, index: number) => {
-                                              const videoId = getYouTubeVideoId(link.link);
-
-                                              return (
-                                                <motion.div
-                                                  initial={{ opacity: 0, scale: 0.95 }}
-                                                  animate={{ opacity: 1, scale: 1 }}
-                                                  transition={{ delay: Math.min(index * 0.03, 0.3) }}
-                                                  key={link.id || index}
-                                                  className="group/item flex flex-col bg-white rounded-xl sm:rounded-2xl overflow-hidden shadow-2xs hover:shadow-md border border-slate-200/90 hover:border-red-400 transition-all duration-200"
-                                                >
-                                                  {/* Compact Thumbnail Container (Aspect 16/10 for balanced square proportion) */}
-                                                  <div 
-                                                    onClick={() => setActiveWatchVideo(link)}
-                                                    className="aspect-[16/10] relative overflow-hidden bg-slate-900 cursor-pointer"
-                                                  >
-                                                    {videoId ? (
-                                                      <img 
-                                                        src={`https://img.youtube.com/vi/${videoId}/hqdefault.jpg`} 
-                                                        alt={link.title}
-                                                        className="w-full h-full object-cover transition-transform duration-500 group-hover/item:scale-105"
-                                                        referrerPolicy="no-referrer"
-                                                        loading="lazy"
-                                                      />
-                                                    ) : (
-                                                      <div className="w-full h-full flex items-center justify-center text-red-500/30">
-                                                        <Youtube size={32} />
-                                                      </div>
-                                                    )}
-
-                                                    {/* Top-Left: Lesson Index Badge */}
-                                                    <div className="absolute top-1.5 left-1.5 z-10">
-                                                      <span className="bg-black/75 backdrop-blur-xs text-white text-[9px] sm:text-[10px] font-black px-1.5 py-0.5 rounded shadow-xs">
-                                                        {String(index + 1).padStart(2, '0')}
-                                                      </span>
-                                                    </div>
-
-                                                    {/* Top-Right: Subject Badge */}
-                                                    <div className="absolute top-1.5 right-1.5 z-10 max-w-[55%]">
-                                                      <span className="bg-red-600 text-white text-[8px] sm:text-[9px] font-black px-1.5 py-0.5 rounded shadow-xs tracking-tight line-clamp-1 block truncate">
-                                                        {formatSubjectDisplayName((link.subjects && link.subjects.length > 0 ? link.subjects[0] : link.subject) || "தமிழ்")}
-                                                      </span>
-                                                    </div>
-
-                                                    {/* Center Play Button Overlay */}
-                                                    <div className="absolute inset-0 bg-black/25 group-hover/item:bg-black/10 transition-colors flex items-center justify-center">
-                                                      <div className="w-8 h-8 sm:w-10 sm:h-10 bg-red-600 rounded-full flex items-center justify-center text-white scale-95 group-hover/item:scale-110 transition-transform shadow-[0_2px_12px_rgba(220,38,38,0.5)] border-2 border-white/30">
-                                                        <Play size={14} className="ml-0.5" fill="currentColor" />
-                                                      </div>
-                                                    </div>
-                                                  </div>
-
-                                                  {/* Compact Card Content */}
-                                                  <div className="p-2 sm:p-3 flex flex-col flex-1 justify-between gap-2">
-                                                    <div>
-                                                      <h4 
-                                                        onClick={() => setActiveWatchVideo(link)}
-                                                        className="text-[11px] sm:text-xs md:text-sm font-black text-slate-800 leading-snug line-clamp-2 min-h-[1.8rem] sm:min-h-[2.2rem] group-hover/item:text-red-600 transition-colors cursor-pointer"
-                                                        title={link.title}
-                                                      >
-                                                        {link.title}
-                                                      </h4>
-                                                    </div>
-
-                                                    {/* Bottom Row: YouTube link + Date */}
-                                                    <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px] sm:text-xs">
-                                                      <a
-                                                        href={link.link}
-                                                        target="_blank"
-                                                        rel="noreferrer"
-                                                        onClick={(e) => e.stopPropagation()}
-                                                        className="inline-flex items-center gap-1 font-bold text-red-600 hover:text-red-700 hover:underline"
-                                                      >
-                                                        <Youtube size={13} className="shrink-0" />
-                                                        <span className="text-[10px] sm:text-[11px]">YouTube</span>
-                                                      </a>
-
-                                                      {(() => {
-                                                        const createdTs = getStableCreatedTime(link);
-                                                        return createdTs > 0 ? (
-                                                          <span className="text-[9px] sm:text-[10px] font-semibold text-slate-400">
-                                                            {formatSafeDate(createdTs, { day: 'numeric', month: 'short' })}
-                                                          </span>
-                                                        ) : null;
-                                                      })()}
-                                                    </div>
-                                                  </div>
-                                                </motion.div>
-                                              );
-                                            })}
-                                          </div>
-                                        ) : (
-                                          /* Compact Horizontal List View */
-                                          <div className="space-y-2">
-                                            {[...folderLinks].sort(compareLessonsByNumberAndCreatedDate).map((link: any, index: number) => {
-                                              const videoId = getYouTubeVideoId(link.link);
-
-                                              return (
-                                                <div 
-                                                  key={link.id || index}
-                                                  className="flex items-center gap-2.5 sm:gap-3 p-2 sm:p-2.5 bg-white rounded-xl sm:rounded-2xl border border-slate-200/90 hover:border-red-400 hover:shadow-xs transition-all"
-                                                >
-                                                  {/* Left: Mini Square Thumbnail */}
-                                                  <div 
-                                                    onClick={() => setActiveWatchVideo(link)}
-                                                    className="w-20 sm:w-28 aspect-video sm:aspect-square rounded-lg sm:rounded-xl overflow-hidden bg-slate-900 relative shrink-0 cursor-pointer"
-                                                  >
-                                                    {videoId ? (
-                                                      <img 
-                                                        src={`https://img.youtube.com/vi/${videoId}/hqdefault.jpg`} 
-                                                        alt={link.title} 
-                                                        className="w-full h-full object-cover" 
-                                                        referrerPolicy="no-referrer"
-                                                        loading="lazy"
-                                                      />
-                                                    ) : (
-                                                      <div className="w-full h-full flex items-center justify-center text-red-500">
-                                                        <Youtube size={20} />
-                                                      </div>
-                                                    )}
-                                                    <div className="absolute inset-0 bg-black/20 flex items-center justify-center">
-                                                      <div className="w-6 h-6 bg-red-600 rounded-full flex items-center justify-center text-white">
-                                                        <Play size={10} className="ml-0.5" fill="currentColor" />
-                                                      </div>
-                                                    </div>
-                                                    <span className="absolute bottom-1 left-1 bg-black/70 text-white text-[8px] sm:text-[9px] font-bold px-1 rounded">
-                                                      {String(index + 1).padStart(2, '0')}
-                                                    </span>
-                                                  </div>
-
-                                                  {/* Middle: Title & Subject */}
-                                                  <div className="flex-1 min-w-0">
-                                                    <h4 
-                                                      onClick={() => setActiveWatchVideo(link)}
-                                                      className="text-xs sm:text-sm font-black text-slate-800 line-clamp-1 cursor-pointer hover:text-red-600"
-                                                      title={link.title}
-                                                    >
-                                                      {link.title}
-                                                    </h4>
-                                                    <div className="flex items-center gap-2 mt-0.5">
-                                                      <span className="text-[10px] text-indigo-600 font-bold line-clamp-1">
-                                                        {(link.subjects && link.subjects.length > 0 ? link.subjects.map(formatSubjectDisplayName).join(', ') : formatSubjectDisplayName(link.subject)) || "E-Learning"}
-                                                      </span>
-                                                      {link.date && parseSafeDate(link.date) && (
-                                                        <>
-                                                          <span className="text-slate-300">•</span>
-                                                          <span className="text-[10px] text-slate-400">
-                                                            {formatSafeDate(link.date, { day: 'numeric', month: 'short' })}
-                                                          </span>
-                                                        </>
-                                                      )}
-                                                    </div>
-                                                  </div>
-
-                                                  {/* Right: Watch Button */}
-                                                  <div className="flex items-center gap-1.5 shrink-0">
-                                                    <button
-                                                      onClick={() => setActiveWatchVideo(link)}
-                                                      className="p-1.5 sm:px-2.5 sm:py-1.5 bg-slate-100 hover:bg-indigo-50 hover:text-indigo-600 text-slate-600 text-xs font-bold rounded-lg transition-colors"
-                                                      title="Watch inside app"
-                                                    >
-                                                      <Play size={13} />
-                                                    </button>
-                                                    <a
-                                                      href={link.link}
-                                                      target="_blank"
-                                                      rel="noreferrer"
-                                                      className="p-1.5 sm:px-2.5 sm:py-1.5 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold rounded-lg flex items-center gap-1 transition-colors"
-                                                      title="Open on YouTube"
-                                                    >
-                                                      <Youtube size={14} />
-                                                      <span className="hidden sm:inline">YouTube</span>
-                                                    </a>
-                                                  </div>
-                                                </div>
-                                              );
-                                            })}
-                                          </div>
-                                        )}
-                                      </div>
-                                    </motion.div>
-                                  )}
-                                </AnimatePresence>
-                              </div>
-                            );
-                          })}
+                          {sortedFolders.map(([folder, folderLinks]: [string, any], folderIndex: number) =>
+                            renderVideoFolderCard(folder, folderLinks, folder, folderIndex)
+                          )}
                         </div>
                       );
                     })()}
@@ -3685,116 +3900,190 @@ export default function StudentDashboard() {
                       <p className="font-bold">No web posts found for this subject selection.</p>
                       <p className="text-xs text-slate-400 mt-1">Try selecting a different subject or "All Subjects".</p>
                     </div>
-                  ) : (
-                    <div className="space-y-12">
-                      {Object.entries(filteredWebPosts.reduce((acc: any, post: any) => {
-                        const folder = post.folder || "General Materials";
-                        if (!acc[folder]) acc[folder] = [];
-                        acc[folder].push(post);
-                        return acc;
-                      }, {})).sort(([folderA, postsA]: any, [folderB, postsB]: any) => {
-                        return compareFoldersByNumberAndCreatedDate(folderA, postsA, folderB, postsB);
-                      }).map(([folder, folderPosts]: [string, any]) => {
-                        const createdTime = getFolderStableCreatedTime(folderPosts);
-                        return (
-                          <div key={folder} className="space-y-4">
-                            <div className="flex items-center justify-between px-1">
-                              <div>
-                                {createdTime > 0 && (
-                                  <p className="text-[10px] font-semibold text-slate-400 mb-1">
-                                    உருவாக்கப்பட்ட திகதி: {formatSafeDate(createdTime)} {formatSafeTimeString(createdTime, { hour: '2-digit', minute: '2-digit' })}
-                                  </p>
-                                )}
-                                <h3 className="text-lg font-black text-slate-800 flex items-center gap-2">
-                                   <div className="w-2 h-6 bg-emerald-500 rounded-full"></div>
-                                   {folder}
-                                </h3>
-                              </div>
-                              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest bg-slate-50 px-2 py-1 rounded-md border border-slate-100">
-                                {folderPosts.length} Posts
-                              </span>
+                  ) : (() => {
+                    const renderWebPostFolder = (folder: string, folderPosts: any[], folderKey: string) => {
+                      const createdTime = getFolderStableCreatedTime(folderPosts);
+                      return (
+                        <div key={folderKey} className="space-y-4">
+                          <div className="flex items-center justify-between px-1">
+                            <div>
+                              {createdTime > 0 && (
+                                <p className="text-[10px] font-semibold text-slate-400 mb-1">
+                                  உருவாக்கப்பட்ட திகதி: {formatSafeDate(createdTime)} {formatSafeTimeString(createdTime, { hour: '2-digit', minute: '2-digit' })}
+                                </p>
+                              )}
+                              <h3 className="text-lg font-black text-slate-800 flex items-center gap-2">
+                                <div className="w-2 h-6 bg-emerald-500 rounded-full"></div>
+                                {folder}
+                              </h3>
                             </div>
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest bg-slate-50 px-2 py-1 rounded-md border border-slate-100">
+                              {folderPosts.length} Posts
+                            </span>
+                          </div>
 
                           <div className="relative group">
                             <div className="flex overflow-x-auto gap-6 pb-6 pt-2 px-1 snap-x no-scrollbar scroll-smooth" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
-                              {[...folderPosts].sort(compareLessonsByNumberAndCreatedDate).map((post: any) => (
-                                <motion.div 
-                                  initial={{ opacity: 0, scale: 0.95 }}
-                                  animate={{ opacity: 1, scale: 1 }}
-                                  key={post.id} 
-                                  className="flex-shrink-0 w-[290px] sm:w-[350px] bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:shadow-xl transition-all group/post snap-start flex flex-col h-full"
-                                >
-                                  <div className="flex justify-between items-start gap-3 mb-4">
-                                    <div className="flex-1">
-                                      <div className="flex items-center justify-between gap-2 mb-2">
-                                        <span className="text-[9px] font-black uppercase tracking-wider text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100">
-                                          {post.subjects && post.subjects.length > 0 ? post.subjects.map(formatSubjectDisplayName).join(', ') : formatSubjectDisplayName(post.subject)}
-                                        </span>
-                                        {(() => {
-                                          const createdTs = getStableCreatedTime(post);
-                                          return createdTs > 0 ? (
-                                            <span className="text-[10px] font-bold text-slate-400">
-                                              {formatSafeDate(createdTs)} {formatSafeTimeString(createdTs, { hour: '2-digit', minute: '2-digit' })}
+                              {[...folderPosts].sort(compareLessonsByNumberAndCreatedDate).map((post: any) => {
+                                const postTerm = getItemTerm(post);
+                                return (
+                                  <motion.div
+                                    initial={{ opacity: 0, scale: 0.95 }}
+                                    animate={{ opacity: 1, scale: 1 }}
+                                    key={post.id}
+                                    className="flex-shrink-0 w-[290px] sm:w-[350px] bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:shadow-xl transition-all group/post snap-start flex flex-col h-full"
+                                  >
+                                    <div className="flex justify-between items-start gap-3 mb-4">
+                                      <div className="flex-1">
+                                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            {postTerm && (
+                                              <span className="text-[9px] font-black text-amber-800 bg-amber-100 px-2 py-0.5 rounded border border-amber-200">
+                                                {postTerm}
+                                              </span>
+                                            )}
+                                            <span className="text-[9px] font-black uppercase tracking-wider text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100">
+                                              {post.subjects && post.subjects.length > 0 ? post.subjects.map(formatSubjectDisplayName).join(', ') : formatSubjectDisplayName(post.subject)}
                                             </span>
-                                          ) : null;
-                                        })()}
+                                          </div>
+                                          {(() => {
+                                            const createdTs = getStableCreatedTime(post);
+                                            return createdTs > 0 ? (
+                                              <span className="text-[10px] font-bold text-slate-400">
+                                                {formatSafeDate(createdTs)} {formatSafeTimeString(createdTs, { hour: '2-digit', minute: '2-digit' })}
+                                              </span>
+                                            ) : null;
+                                          })()}
+                                        </div>
+                                        <h3 className="text-base font-black text-slate-800 leading-tight group-hover/post:text-indigo-600 transition-colors line-clamp-2 min-h-[2.5rem]">{post.title}</h3>
                                       </div>
-                                      <h3 className="text-base font-black text-slate-800 leading-tight group-hover/post:text-indigo-600 transition-colors line-clamp-2 min-h-[2.5rem]">{post.title}</h3>
-                                    </div>
-                                    <button 
-                                      onClick={() => {
-                                        const shareUrl = post.link || window.location.href;
-                                        if (navigator.share) {
-                                          navigator.share({ title: post.title, text: post.content, url: shareUrl });
-                                        } else {
-                                          navigator.clipboard.writeText(shareUrl);
-                                          alert("Link copied to clipboard!");
-                                        }
-                                      }}
-                                      className="p-2 bg-slate-50 text-slate-400 hover:text-indigo-600 hover:bg-white hover:shadow-sm border border-slate-100 rounded-xl transition-all shrink-0"
-                                    >
-                                      <Share2 size={16} />
-                                    </button>
-                                  </div>
-
-                                  {post.imageUrl && (
-                                    <div className="mb-4 aspect-[16/10] rounded-xl overflow-hidden border border-slate-100 shadow-inner">
-                                       <img src={post.imageUrl} alt={post.title} className="w-full h-full object-cover group-hover/post:scale-110 transition-transform duration-700" />
-                                    </div>
-                                  )}
-
-                                  <div className="prose prose-slate prose-xs max-w-none text-slate-600 bg-slate-50/50 p-4 rounded-xl border border-slate-100/50 mb-4 flex-1 line-clamp-4">
-                                     {post.content.split('\n').slice(0, 3).map((line: string, i: number) => (
-                                       <p key={i} className="mb-2 last:mb-0 text-xs leading-relaxed font-medium">
-                                         {line}
-                                       </p>
-                                     ))}
-                                  </div>
-
-                                  <div className="flex items-center justify-between pt-2 border-t border-slate-50 mt-auto">
-                                    <div></div>
-                                    {post.link && (
-                                      <a 
-                                        href={post.link} 
-                                        target="_blank" 
-                                        rel="noopener" 
-                                        className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-indigo-600 hover:gap-2 transition-all p-2 bg-indigo-50 rounded-lg"
+                                      <button
+                                        onClick={() => {
+                                          const shareUrl = post.link || window.location.href;
+                                          if (navigator.share) {
+                                            navigator.share({ title: post.title, text: post.content, url: shareUrl });
+                                          } else {
+                                            navigator.clipboard.writeText(shareUrl);
+                                            alert("Link copied to clipboard!");
+                                          }
+                                        }}
+                                        className="p-2 bg-slate-50 text-slate-400 hover:text-indigo-600 hover:bg-white hover:shadow-sm border border-slate-100 rounded-xl transition-all shrink-0"
                                       >
-                                        READ <ExternalLink size={12} />
-                                      </a>
+                                        <Share2 size={16} />
+                                      </button>
+                                    </div>
+
+                                    {post.imageUrl && (
+                                      <div className="mb-4 aspect-[16/10] rounded-xl overflow-hidden border border-slate-100 shadow-inner">
+                                        <img src={post.imageUrl} alt={post.title} className="w-full h-full object-cover group-hover/post:scale-110 transition-transform duration-700" />
+                                      </div>
                                     )}
-                                  </div>
-                                </motion.div>
-                              ))}
+
+                                    <div className="prose prose-slate prose-xs max-w-none text-slate-600 bg-slate-50/50 p-4 rounded-xl border border-slate-100/50 mb-4 flex-1 line-clamp-4">
+                                      {post.content.split('\n').slice(0, 3).map((line: string, i: number) => (
+                                        <p key={i} className="mb-2 last:mb-0 text-xs leading-relaxed font-medium">
+                                          {line}
+                                        </p>
+                                      ))}
+                                    </div>
+
+                                    <div className="flex items-center justify-between pt-2 border-t border-slate-50 mt-auto">
+                                      <div></div>
+                                      {post.link && (
+                                        <a
+                                          href={post.link}
+                                          target="_blank"
+                                          rel="noopener"
+                                          className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-indigo-600 hover:gap-2 transition-all p-2 bg-indigo-50 rounded-lg"
+                                        >
+                                          READ <ExternalLink size={12} />
+                                        </a>
+                                      )}
+                                    </div>
+                                  </motion.div>
+                                );
+                              })}
                             </div>
-                            {/* Horizontal Scroll Hint Overlay */}
                             <div className="absolute right-0 top-0 bottom-6 w-12 bg-gradient-to-l from-white to-transparent pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity"></div>
                           </div>
                         </div>
                       );
-                      })}
-                    </div>
-                  )}
+                    };
+
+                    if (shouldGroupByTerm) {
+                      const postTermBuckets: Record<string, any[]> = filteredWebPosts.reduce((acc: any, post: any) => {
+                        const tKey = getItemTerm(post) || UNASSIGNED_TERM_LABEL;
+                        if (!acc[tKey]) acc[tKey] = [];
+                        acc[tKey].push(post);
+                        return acc;
+                      }, {});
+                      return (
+                        <div className="space-y-8">
+                          {Object.entries(postTermBuckets)
+                            .sort(([a], [b]) => compareTerms(a, b))
+                            .map(([termKey, posts]) => {
+                              const sortedPostFolders = Object.entries(
+                                posts.reduce((acc: any, post: any) => {
+                                  const folder = post.folder || "General Materials";
+                                  if (!acc[folder]) acc[folder] = [];
+                                  acc[folder].push(post);
+                                  return acc;
+                                }, {})
+                              ).sort(([folderA, postsA]: any, [folderB, postsB]: any) =>
+                                compareFoldersByNumberAndCreatedDate(folderA, postsA, folderB, postsB)
+                              );
+
+                              return (
+                                <div key={termKey} className="rounded-2xl border-2 border-amber-200 bg-amber-50/30 p-4 sm:p-5 space-y-8">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-amber-200/80">
+                                    <div className="flex items-center gap-2.5">
+                                      <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-amber-500 text-white shadow-xs">
+                                        <Calendar size={16} />
+                                      </span>
+                                      <div>
+                                        <h3 className="text-sm sm:text-base font-black text-amber-950">
+                                          {getTermDisplayLabel(termKey)}
+                                        </h3>
+                                        <p className="text-[11px] font-semibold text-amber-700">
+                                          {sortedPostFolders.length} Folders • {posts.length} Posts
+                                        </p>
+                                      </div>
+                                    </div>
+                                    <button
+                                      onClick={() => {
+                                        setSelectedELearningTerm(termKey);
+                                        setSelectedELearningSubject("All");
+                                      }}
+                                      className="text-[11px] font-black text-amber-800 bg-white hover:bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-xl transition-colors"
+                                    >
+                                      இந்த தவணை மட்டும் பார்க்க →
+                                    </button>
+                                  </div>
+                                  {sortedPostFolders.map(([folder, folderPosts]: [string, any]) =>
+                                    renderWebPostFolder(folder, folderPosts, `${termKey}::${folder}`)
+                                  )}
+                                </div>
+                              );
+                            })}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="space-y-12">
+                        {Object.entries(filteredWebPosts.reduce((acc: any, post: any) => {
+                          const folder = post.folder || "General Materials";
+                          if (!acc[folder]) acc[folder] = [];
+                          acc[folder].push(post);
+                          return acc;
+                        }, {})).sort(([folderA, postsA]: any, [folderB, postsB]: any) =>
+                          compareFoldersByNumberAndCreatedDate(folderA, postsA, folderB, postsB)
+                        ).map(([folder, folderPosts]: [string, any]) =>
+                          renderWebPostFolder(folder, folderPosts, folder)
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
