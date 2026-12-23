@@ -114,61 +114,73 @@ export default function AdminHome() {
       {/* Stats Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Total Students */}
-        <div className="bg-[#6b5b95] rounded-xl p-5 text-white shadow-sm relative overflow-hidden">
-          <div className="flex justify-between items-start mb-4">
+        <div className="bg-gradient-to-br from-emerald-500 via-teal-500 to-cyan-600 rounded-2xl p-5 text-white shadow-lg shadow-emerald-500/20 relative overflow-hidden transition-transform hover:-translate-y-0.5">
+          <div className="absolute -right-6 -top-6 w-24 h-24 rounded-full bg-white/15 blur-xl pointer-events-none" />
+          <div className="flex justify-between items-start mb-4 relative z-10">
             <div>
-              <p className="text-sm font-medium text-white/80 mb-1">Total Students</p>
-              <Users size={20} className="text-white/60" />
+              <p className="text-sm font-semibold text-white/90 mb-2">Total Students</p>
+              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
+                <Users size={20} className="text-white" />
+              </div>
             </div>
-            <h3 className="text-4xl font-bold">{stats.students}</h3>
+            <h3 className="text-4xl font-extrabold tracking-tight">{stats.students}</h3>
           </div>
-          <div className="flex justify-between items-end text-xs text-white/70">
+          <div className="flex justify-between items-end text-xs font-medium text-white/85 relative z-10 pt-2 border-t border-white/15">
             <span>This Month</span>
-            <span>0</span>
+            <span>Active</span>
           </div>
         </div>
 
         {/* Total Employees */}
-        <div className="bg-[#9b89b3] rounded-xl p-5 text-white shadow-sm relative overflow-hidden">
-          <div className="flex justify-between items-start mb-4">
+        <div className="bg-gradient-to-br from-sky-500 via-blue-500 to-blue-700 rounded-2xl p-5 text-white shadow-lg shadow-blue-500/20 relative overflow-hidden transition-transform hover:-translate-y-0.5">
+          <div className="absolute -right-6 -top-6 w-24 h-24 rounded-full bg-white/15 blur-xl pointer-events-none" />
+          <div className="flex justify-between items-start mb-4 relative z-10">
             <div>
-              <p className="text-sm font-medium text-white/80 mb-1">Total Employees</p>
-              <Briefcase size={20} className="text-white/60" />
+              <p className="text-sm font-semibold text-white/90 mb-2">Total Employees</p>
+              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
+                <Briefcase size={20} className="text-white" />
+              </div>
             </div>
-            <h3 className="text-4xl font-bold">{stats.employees}</h3>
+            <h3 className="text-4xl font-extrabold tracking-tight">{stats.employees}</h3>
           </div>
-          <div className="flex justify-between items-end text-xs text-white/70">
+          <div className="flex justify-between items-end text-xs font-medium text-white/85 relative z-10 pt-2 border-t border-white/15">
             <span>This Month</span>
-            <span>0</span>
+            <span>Active</span>
           </div>
         </div>
 
         {/* Revenue */}
-        <div className="bg-[#ff8a8a] rounded-xl p-5 text-white shadow-sm relative overflow-hidden">
-          <div className="flex justify-between items-start mb-4">
+        <div className="bg-gradient-to-br from-amber-500 via-orange-500 to-orange-600 rounded-2xl p-5 text-white shadow-lg shadow-orange-500/20 relative overflow-hidden transition-transform hover:-translate-y-0.5">
+          <div className="absolute -right-6 -top-6 w-24 h-24 rounded-full bg-white/15 blur-xl pointer-events-none" />
+          <div className="flex justify-between items-start mb-4 relative z-10">
             <div>
-              <p className="text-sm font-medium text-white/80 mb-1">Revenue</p>
-              <span className="text-xl font-bold">Rs</span>
+              <p className="text-sm font-semibold text-white/90 mb-2">Revenue</p>
+              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
+                <DollarSign size={20} className="text-white" />
+              </div>
             </div>
-            <h3 className="text-4xl font-bold">{stats.revenue.toLocaleString()}</h3>
+            <h3 className="text-3xl sm:text-4xl font-extrabold tracking-tight">{stats.revenue.toLocaleString()}</h3>
           </div>
-          <div className="flex justify-between items-end text-xs text-white/70">
-            <span>This Month</span>
+          <div className="flex justify-between items-end text-xs font-medium text-white/85 relative z-10 pt-2 border-t border-white/15">
+            <span>This Month (Rs)</span>
             <span>Auto-clears monthly</span>
           </div>
         </div>
 
         {/* Total Profit */}
-        <div className="bg-[#5c8aeb] rounded-xl p-5 text-white shadow-sm relative overflow-hidden">
-          <div className="flex justify-between items-start mb-4">
+        <div className="bg-gradient-to-br from-rose-500 via-pink-500 to-rose-600 rounded-2xl p-5 text-white shadow-lg shadow-rose-500/20 relative overflow-hidden transition-transform hover:-translate-y-0.5">
+          <div className="absolute -right-6 -top-6 w-24 h-24 rounded-full bg-white/15 blur-xl pointer-events-none" />
+          <div className="flex justify-between items-start mb-4 relative z-10">
             <div>
-              <p className="text-sm font-medium text-white/80 mb-1">Total Profit</p>
-              <span className="text-xl font-bold">Rs</span>
+              <p className="text-sm font-semibold text-white/90 mb-2">Total Profit</p>
+              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
+                <TrendingUp size={20} className="text-white" />
+              </div>
             </div>
-            <h3 className="text-4xl font-bold">{stats.profit.toLocaleString()}</h3>
+            <h3 className="text-3xl sm:text-4xl font-extrabold tracking-tight">{stats.profit.toLocaleString()}</h3>
           </div>
-          <div className="flex justify-between items-end text-xs text-white/70">
-            <span>This Month</span>
+          <div className="flex justify-between items-end text-xs font-medium text-white/85 relative z-10 pt-2 border-t border-white/15">
+            <span>This Month (Rs)</span>
             <span>Auto-clears monthly</span>
           </div>
         </div>

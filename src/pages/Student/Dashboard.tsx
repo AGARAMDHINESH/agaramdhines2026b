@@ -47,7 +47,10 @@ import {
   Star,
   Filter,
   GraduationCap,
-  Package
+  Package,
+  Code2,
+  Link2,
+  Paperclip
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import WhatsAppIcon from "../../components/WhatsAppIcon";
@@ -57,7 +60,7 @@ import { toPng } from "html-to-image";
 import jsPDF from "jspdf";
 import RecordingSection, { deduplicateCourses, areSubjectsMatching, doesItemMatchGrade, doesItemMatchStudentSubjects, normalizeGradeString, getCanonicalSubjectCategory, filterSubjectsForStudentGrade, isSubjectValidForGrade } from "../../components/RecordingSection";
 
-import { getCourses, getCourseMaterials, getZoomLinks, isZoomLinkExpired, formatZoomLinkRemaining, getYoutubeLinks, getFees, getAttendance, saveAttendance, getClassLinks, getCourseWebsiteLinks, getHomework, getStaffs, getTimeTable, getStudents, saveStudents, getAdminSettings, getClasses, getExamMarks, saveExamMarks, getWebPosts, getStudentMenuLabels, DEFAULT_STUDENT_MENU_LABELS, StudentMenuLabels, getTermExams, getExamSubmissions, saveExamSubmissions, getParcelDeliveries, updateParcelDelivery, ParcelDelivery, getStudentTermMarkEntries, StudentTermMarkEntry } from "../../lib/db";
+import { getCourses, getCourseMaterials, getZoomLinks, isZoomLinkExpired, formatZoomLinkRemaining, getYoutubeLinks, getFees, getAttendance, upsertAttendanceRecord, recordAttendanceLeave, getLocalDateKey, normalizeAttendanceDate, isGradeMatching, getClassLinks, getCourseWebsiteLinks, getHomework, getStaffs, getTimeTable, getStudents, saveStudents, getAdminSettings, getClasses, getExamMarks, saveExamMarks, getWebPosts, getStudentMenuLabels, DEFAULT_STUDENT_MENU_LABELS, StudentMenuLabels, getTermExams, getExamSubmissions, saveExamSubmissions, getParcelDeliveries, updateParcelDelivery, ParcelDelivery, getStudentTermMarkEntries, StudentTermMarkEntry } from "../../lib/db";
 import { areRollNumbersMatching } from "../../lib/rollUtils";
 import { formatEmbedUrl } from "../Admin/TermExam";
 import { getUserSession, saveUserSession, clearUserSession } from "../../lib/authSession";
@@ -162,6 +165,7 @@ export default function StudentDashboard() {
   const [isInstallable, setIsInstallable] = useState(false);
   const [adminSettings, setAdminSettings] = useState<any>(null);
   const [activeMeetingUrl, setActiveMeetingUrl] = useState<string | null>(null);
+  const activeMeetingSessionRef = useRef<{ studentId: string; date: string; joinedAtMs: number; classTitle?: string } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isLandscape, setIsLandscape] = useState(false);
   const [hoveredDay, setHoveredDay] = useState<{subject: string, day: number} | null>(null);
@@ -865,7 +869,17 @@ export default function StudentDashboard() {
         setHasPendingFees(false);
       }
 
-      setAttendance(allAttendance.filter((a: any) => a.studentId === freshStudentData.id || a.studentId === freshStudentData.student_id));
+      setAttendance(
+        allAttendance.filter((a: any) => {
+          if (!a) return false;
+          const aId = String(a.studentId || '').trim();
+          return (
+            (freshStudentData.id && aId === String(freshStudentData.id).trim()) ||
+            (freshStudentData.student_id && aId === String(freshStudentData.student_id).trim()) ||
+            (freshStudentData.rollNo && a.rollNo && areRollNumbersMatching(a.rollNo, freshStudentData.rollNo))
+          );
+        })
+      );
       getClassLinks().then(setClassLinks);
       getCourseWebsiteLinks().then(setCourseWebsiteLinks);
       setStaffs(allStaffs);
@@ -919,8 +933,10 @@ export default function StudentDashboard() {
       sevenDaysAgo.setHours(0, 0, 0, 0);
       
       setHomework(allHomework.filter((h: any) => {
-        if (h.grade?.toString().trim().toLowerCase() !== data.grade?.toString().trim().toLowerCase()) return false;
-        const hwDate = new Date(h.date);
+        if (!h) return false;
+        if (!isGradeMatching(h.grade, freshStudentData.grade || data.grade)) return false;
+        const hwDate = new Date(h.date || h.createdAt || "");
+        if (isNaN(hwDate.getTime())) return true;
         return hwDate >= sevenDaysAgo;
       }));
 
@@ -950,7 +966,7 @@ export default function StudentDashboard() {
 
     const handleDbUpdate = (e: CustomEvent) => {
       const key = e.detail?.key;
-      if (['courseMaterials', 'courses', 'zoomLinks', 'youtubeLinks', 'webPosts', 'students', 'classes', 'staffs', 'timetable', 'examMarks', 'studentTermMarkEntries', 'homework', 'termExams', 'examSubmissions', 'parcelDeliveries'].includes(key)) {
+      if (['courseMaterials', 'courses', 'zoomLinks', 'youtubeLinks', 'webPosts', 'students', 'classes', 'staffs', 'timetable', 'examMarks', 'studentTermMarkEntries', 'homework', 'termExams', 'examSubmissions', 'parcelDeliveries', 'attendance'].includes(key)) {
         loadData();
       }
     };
@@ -1351,44 +1367,108 @@ export default function StudentDashboard() {
     return date.toLocaleString('default', { month: 'long', year: 'numeric' });
   };
 
-  const handleJoinClass = async (linkUrl: string | null) => {
+  const handleLeaveActiveMeeting = async () => {
+    const session = activeMeetingSessionRef.current;
+    activeMeetingSessionRef.current = null;
+    setActiveMeetingUrl(null);
+    if (session && session.studentId) {
+      const elapsedMinutes = Math.max(1, Math.round((Date.now() - session.joinedAtMs) / 60000));
+      try {
+        const mergedAll = await recordAttendanceLeave(
+          session.studentId,
+          session.date,
+          new Date().toISOString(),
+          elapsedMinutes
+        );
+        setAttendance(
+          mergedAll.filter((a: any) => {
+            if (!a) return false;
+            const aId = String(a.studentId || '').trim();
+            return (
+              (studentData?.id && aId === String(studentData.id).trim()) ||
+              (studentData?.student_id && aId === String(studentData.student_id).trim()) ||
+              (studentData?.rollNo && a.rollNo && areRollNumbersMatching(a.rollNo, studentData.rollNo))
+            );
+          })
+        );
+      } catch (err) {
+        console.warn("Could not record class leave time:", err);
+      }
+    }
+  };
+
+  const handleJoinClass = async (linkUrl: string | null, zoomMeta?: any) => {
     // Check if zoom is blocked due to unpaid fees
     if (currentStudentData?.zoomBlocked) {
       setShowAccessBlockedModal(true);
       return;
     }
 
-    // Mark attendance automatically
-    const today = new Date().toISOString().split('T')[0];
-    const allAttendance = await getAttendance();
-    const existing = allAttendance.find((a: any) => a.studentId === studentData.id && a.date === today);
-    
-    if (!existing) {
-      allAttendance.push({
-        id: Date.now().toString() + studentData.id,
-        studentId: studentData.id,
-        date: today,
-        status: "Present"
-      });
-      await saveAttendance(allAttendance);
-      // Update local state to reflect immediately
-      setAttendance([...attendance, { id: Date.now().toString() + studentData.id, studentId: studentData.id, date: today, status: "Present" }]);
+    // Mark attendance automatically using local date and safe zero-loss merge
+    const today = getLocalDateKey();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    let isLate = false;
+    let lateMinutes = 0;
+    if (zoomMeta?.datetime) {
+      const startMs = new Date(zoomMeta.datetime).getTime();
+      if (!isNaN(startMs) && startMs > 0) {
+        const diffMs = nowMs - startMs;
+        if (diffMs > 15 * 60 * 1000) {
+          isLate = true;
+          lateMinutes = Math.floor(diffMs / 60000);
+        }
+      }
     }
-    
+
+    const existingToday = attendance.find(
+      (a: any) => a && normalizeAttendanceDate(a.date) === today
+    );
+
+    const statusToSave: "Present" | "Late" =
+      existingToday && (existingToday.status === "Present" || existingToday.status === "Late")
+        ? existingToday.status
+        : (isLate ? "Late" : "Present");
+
+    const updatedAll = await upsertAttendanceRecord({
+      id: existingToday?.id || `${studentData.id}_${today}`,
+      studentId: String(studentData.id),
+      studentName: studentData.name || "",
+      rollNo: studentData.rollNo || studentData.username || "",
+      grade: studentData.grade || "",
+      date: today,
+      status: statusToSave,
+      isPresent: true,
+      isLate: existingToday?.isLate ?? isLate,
+      lateMinutes: existingToday?.lateMinutes ?? (isLate ? lateMinutes : 0),
+      joinedAt: existingToday?.joinedAt || nowIso,
+      classTitle: zoomMeta?.title || existingToday?.classTitle || "",
+      classStartTime: zoomMeta?.datetime || existingToday?.classStartTime || "",
+      source: zoomMeta ? "zoom" : "student-mark"
+    });
+
+    setAttendance(
+      updatedAll.filter((a: any) => {
+        if (!a) return false;
+        const aId = String(a.studentId || '').trim();
+        return (
+          (studentData.id && aId === String(studentData.id).trim()) ||
+          (studentData.student_id && aId === String(studentData.student_id).trim()) ||
+          (studentData.rollNo && a.rollNo && areRollNumbersMatching(a.rollNo, studentData.rollNo))
+        );
+      })
+    );
+
     if (linkUrl) {
       const cleanUrl = linkUrl.trim();
-
-      // On mobile or direct click, open in new tab/app for 100% Zoom compatibility (avoiding iframe cross-origin camera/mic blocks)
-      // Check if user is on mobile or prefers direct zoom app
       const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-      
+
       if (isMobile) {
-        // Direct launch in Zoom App or Browser
         window.open(cleanUrl, '_blank', 'noopener,noreferrer');
         return;
       }
 
-      // Format standard zoom links for web client if iframe is used
       let finalUrl = cleanUrl;
       try {
         if (cleanUrl.includes('zoom.us/j/')) {
@@ -1407,11 +1487,16 @@ export default function StudentDashboard() {
       } catch (e) {
         console.error("Error formatting zoom link", e);
       }
-      
-      // Store original link alongside formatted for external option
+
+      activeMeetingSessionRef.current = {
+        studentId: String(studentData.id),
+        date: today,
+        joinedAtMs: nowMs,
+        classTitle: zoomMeta?.title || ""
+      };
       setActiveMeetingUrl(finalUrl);
     } else {
-      alert("Attendance Marked Successfully!");
+      alert(isLate ? `Attendance Marked: Present + Late (+${lateMinutes}m)` : "Attendance Marked Successfully!");
     }
   };
 
@@ -1543,7 +1628,7 @@ export default function StudentDashboard() {
                   if (window.screen && window.screen.orientation && window.screen.orientation.unlock) {
                     window.screen.orientation.unlock();
                   }
-                  setActiveMeetingUrl(null);
+                  handleLeaveActiveMeeting();
                 }}
                 className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-md font-medium flex items-center"
               >
@@ -1569,7 +1654,7 @@ export default function StudentDashboard() {
               }
               // If only in landscape (not fullscreen via API), just leave class when clicking X
               if (!document.fullscreenElement) {
-                setActiveMeetingUrl(null);
+                handleLeaveActiveMeeting();
               }
             }}
             className="absolute top-4 right-4 z-[10000] bg-black/50 hover:bg-red-600/90 text-white p-3 rounded-full backdrop-blur-sm transition-all"
@@ -2205,7 +2290,7 @@ export default function StudentDashboard() {
                                 <span>{new Date(z.datetime).toLocaleString()}</span>
                               </div>
                               <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                                24h ஆட்டோ டெலீட்: இன்னும் {formatZoomLinkRemaining(z)}
+                                1.5h ஆட்டோ டெலீட்: இன்னும் {formatZoomLinkRemaining(z)}
                               </span>
                             </div>
                             <div className="mt-2 inline-block">
@@ -2213,7 +2298,7 @@ export default function StudentDashboard() {
                             </div>
                           </div>
                           <button 
-                            onClick={() => handleJoinClass(z.link)}
+                            onClick={() => handleJoinClass(z.link, z)}
                             className="bg-indigo-600 text-white px-5 py-2.5 rounded-lg font-medium hover:bg-indigo-700 text-sm shadow-sm transition-colors w-full sm:w-auto text-center"
                           >
                             Join Class
@@ -2353,13 +2438,13 @@ export default function StudentDashboard() {
                                       </div>
                                       <div className="flex items-center gap-2 mt-2">
                                         <button 
-                                          onClick={() => handleJoinClass(z.link)} 
+                                          onClick={() => handleJoinClass(z.link, z)} 
                                           className="flex-1 text-xs font-bold bg-indigo-600 text-white px-3 py-2 rounded-lg hover:bg-indigo-700 transition-colors text-center"
                                         >
                                           Join Link
                                         </button>
                                         <button 
-                                          onClick={() => handleJoinClass(null)} 
+                                          onClick={() => handleJoinClass(null, z)} 
                                           className="flex-1 text-xs font-bold bg-emerald-600 text-white px-3 py-2 rounded-lg hover:bg-emerald-700 transition-colors text-center"
                                         >
                                           Attendance
@@ -4111,20 +4196,102 @@ export default function StudentDashboard() {
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    {homework.map((hw: any) => (
-                      <div key={hw.id} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:shadow-md hover:border-amber-200 transition-all">
-                        <div className="flex justify-between items-start mb-3">
-                          <div>
-                            <h3 className="font-bold text-slate-800 text-lg">{hw.title}</h3>
-                            <span className="text-xs font-bold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-100 mt-1 inline-block">{hw.subject}</span>
+                    {homework.map((hw: any) => {
+                      const descStr = String(hw.description || "");
+                      const descParts = descStr.split(/(https?:\/\/[^\s]+)/gi);
+                      const safeHwLink = hw.link && /^https?:\/\//i.test(String(hw.link).trim()) ? String(hw.link).trim() : "";
+                      return (
+                        <div key={hw.id} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:shadow-md hover:border-amber-200 transition-all space-y-3">
+                          <div className="flex justify-between items-start gap-2">
+                            <div>
+                              <h3 className="font-bold text-slate-800 text-lg">{hw.title}</h3>
+                              <span className="text-xs font-bold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-100 mt-1 inline-block">{hw.subject}</span>
+                            </div>
+                            <div className="flex flex-col items-end gap-1 shrink-0">
+                              <span className="text-[10px] font-bold bg-slate-100 text-slate-500 px-2.5 py-1 rounded-lg flex items-center gap-1">
+                                <Calendar size={12} /> {hw.date}
+                              </span>
+                              {hw.dueDate && (
+                                <span className="text-[10px] font-bold bg-orange-50 text-orange-700 px-2 py-0.5 rounded-lg border border-orange-100">
+                                  Due: {hw.dueDate}
+                                </span>
+                              )}
+                            </div>
                           </div>
-                          <span className="text-[10px] font-bold bg-slate-100 text-slate-500 px-2.5 py-1 rounded-lg flex items-center gap-1">
-                            <Calendar size={12} /> Assigned: {hw.date}
-                          </span>
+
+                          {descStr && (
+                            <p className="text-slate-600 text-sm whitespace-pre-wrap bg-slate-50 p-4 rounded-xl border border-slate-100">
+                              {descParts.map((part, pIdx) =>
+                                /^https?:\/\//i.test(part) ? (
+                                  <a
+                                    key={pIdx}
+                                    href={part}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-blue-600 hover:underline font-semibold break-all"
+                                  >
+                                    {part}
+                                  </a>
+                                ) : (
+                                  <React.Fragment key={pIdx}>{part}</React.Fragment>
+                                )
+                              )}
+                            </p>
+                          )}
+
+                          {safeHwLink && (
+                            <a
+                              href={safeHwLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-2 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-2 rounded-xl transition-colors"
+                            >
+                              <Link2 size={14} /> Open Link <ExternalLink size={12} />
+                            </a>
+                          )}
+
+                          {hw.code && (
+                            <div className="rounded-xl overflow-hidden border border-slate-700">
+                              <div className="bg-slate-800 text-slate-200 px-3 py-1.5 flex items-center justify-between text-[11px] font-bold">
+                                <span className="flex items-center gap-1.5">
+                                  <Code2 size={13} className="text-emerald-400" />
+                                  {hw.codeLanguage || "Code"}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(hw.code).catch(() => {});
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-white"
+                                >
+                                  <Copy size={11} /> Copy
+                                </button>
+                              </div>
+                              <pre className="bg-slate-900 text-emerald-300 p-3 text-xs overflow-x-auto font-mono whitespace-pre">
+                                {hw.code}
+                              </pre>
+                            </div>
+                          )}
+
+                          {hw.attachmentName && (
+                            <div className="flex items-center justify-between gap-2 p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs font-semibold text-amber-900">
+                              <span className="flex items-center gap-1.5 truncate">
+                                <Paperclip size={13} /> {hw.attachmentName}
+                              </span>
+                              {hw.attachmentUrl && (
+                                <a
+                                  href={hw.attachmentUrl}
+                                  download={hw.attachmentName}
+                                  className="px-2.5 py-1 bg-amber-600 text-white rounded-lg hover:bg-amber-700 shrink-0"
+                                >
+                                  Download
+                                </a>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        <p className="text-slate-600 text-sm whitespace-pre-wrap bg-slate-50 p-4 rounded-xl border border-slate-100">{hw.description}</p>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -4151,33 +4318,39 @@ export default function StudentDashboard() {
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {attendance.map((record: any) => (
-                      <div key={record.id} className="bg-white border border-slate-200 rounded-xl p-4 flex justify-between items-center shadow-sm hover:shadow-md transition-shadow">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-xl bg-slate-50 flex flex-col items-center justify-center border border-slate-100">
-                            <span className="text-[10px] font-bold text-slate-400 uppercase leading-none">{formatSafeDate(record.date, { month: 'short' })}</span>
-                            <span className="text-sm font-bold text-slate-700 leading-none mt-0.5">{parseSafeDate(record.date)?.getDate() || ""}</span>
+                    {attendance.map((record: any) => {
+                      const isLate = record.status === "Late" || !!record.isLate;
+                      return (
+                        <div key={record.id} className="bg-white border border-slate-200 rounded-xl p-4 flex justify-between items-center gap-2 shadow-sm hover:shadow-md transition-shadow">
+                          <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-slate-50 flex flex-col items-center justify-center border border-slate-100">
+                              <span className="text-[10px] font-bold text-slate-400 uppercase leading-none">{formatSafeDate(record.date, { month: 'short' })}</span>
+                              <span className="text-sm font-bold text-slate-700 leading-none mt-0.5">{parseSafeDate(record.date)?.getDate() || ""}</span>
+                            </div>
+                            <div>
+                              <h3 className="font-bold text-slate-800 text-sm">{formatSafeDate(record.date, { weekday: 'long' })}</h3>
+                              <p className="text-xs text-slate-500">{parseSafeDate(record.date)?.getFullYear() || ""}</p>
+                              {record.leftEarly && (
+                                <p className="text-[10px] font-bold text-amber-700 mt-0.5">Left Early ({record.durationMinutes || 0}m)</p>
+                              )}
+                            </div>
                           </div>
-                          <div>
-                            <h3 className="font-bold text-slate-800 text-sm">{formatSafeDate(record.date, { weekday: 'long' })}</h3>
-                            <p className="text-xs text-slate-500">{parseSafeDate(record.date)?.getFullYear() || ""}</p>
+                          <div className="flex flex-col items-end gap-1">
+                            <span className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
+                              record.status === "Present" && !isLate ? "bg-emerald-100 text-emerald-700 border border-emerald-200" : 
+                              record.status === "Absent" ? "bg-rose-100 text-rose-700 border border-rose-200" : 
+                              record.status === "Leave" ? "bg-amber-100 text-amber-700 border border-amber-200" : 
+                              isLate ? "bg-orange-100 text-orange-700 border border-orange-200" : 
+                              "bg-slate-100 text-slate-700 border border-slate-200"
+                            }`}>
+                              {record.status === "Present" && !isLate && <CheckCircle size={12} />}
+                              {record.status === "Absent" && <XCircle size={12} />}
+                              {isLate ? "Present + Late" : record.status}
+                            </span>
                           </div>
                         </div>
-                        <div>
-                          <span className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
-                            record.status === "Present" ? "bg-emerald-100 text-emerald-700 border border-emerald-200" : 
-                            record.status === "Absent" ? "bg-rose-100 text-rose-700 border border-rose-200" : 
-                            record.status === "Leave" ? "bg-amber-100 text-amber-700 border border-amber-200" : 
-                            record.status === "Late" ? "bg-orange-100 text-orange-700 border border-orange-200" : 
-                            "bg-slate-100 text-slate-700 border border-slate-200"
-                          }`}>
-                            {record.status === "Present" && <CheckCircle size={12} />}
-                            {record.status === "Absent" && <XCircle size={12} />}
-                            {record.status}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -5292,13 +5465,13 @@ export default function StudentDashboard() {
                     </div>
                     <div className="flex gap-2 w-full sm:w-auto mt-2 sm:mt-0">
                       <button 
-                        onClick={() => handleJoinClass(null)}
+                        onClick={() => handleJoinClass(null, link)}
                         className="flex-1 sm:flex-none bg-emerald-50 text-emerald-700 border border-emerald-200 px-4 py-2.5 rounded-lg text-sm font-bold hover:bg-emerald-100 whitespace-nowrap transition-colors"
                       >
                         Mark Attendance
                       </button>
                       <button 
-                        onClick={() => handleJoinClass(link.link)}
+                        onClick={() => handleJoinClass(link.link, link)}
                         className="flex-1 sm:flex-none bg-indigo-600 text-white px-5 py-2.5 rounded-lg text-sm font-bold hover:bg-indigo-700 whitespace-nowrap shadow-sm transition-colors"
                       >
                         Join Now

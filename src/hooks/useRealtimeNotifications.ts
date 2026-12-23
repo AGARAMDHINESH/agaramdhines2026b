@@ -74,8 +74,10 @@ export function useRealtimeNotifications(
               icon: '/logo-192.png',
               badge: '/logo-192.png',
               tag: notification.id || 'agaram-realtime-alert',
-              url: notification.type === 'exam' 
-                ? '/student-dashboard?tab=marks&subTab=exams' 
+              url: notification.type === 'exam'
+                ? '/student-dashboard?tab=marks&subTab=exams'
+                : notification.type === 'homework'
+                ? '/student-dashboard?tab=homework'
                 : '/student-dashboard?tab=notices',
               badgeCount: newBadge
             });

@@ -899,12 +899,17 @@ export const saveData = async (key: string, data: any) => {
       const singletonRef = doc(db, 'singletons', key);
       await setDoc(singletonRef, { data: cleanData, updatedAt: now }, { merge: false });
 
-      // If key is students/forms/staffs/courses/etc., sync ALL individual documents cleanly without truncation
-      if (Array.isArray(cleanData) && ['forms', 'students', 'staffs', 'employeeTasks', 'dailyWorkUploads', 'zoomLinks', 'formSubmissions', 'courses', 'courseMaterials', 'youtubeLinks', 'fees', 'classes', 'subjects', 'parcelDeliveries', 'studentTermMarkEntries'].includes(key)) {
+      // If key is students/forms/staffs/courses/attendance/etc., sync ALL individual documents cleanly without truncation
+      if (Array.isArray(cleanData) && ['forms', 'students', 'staffs', 'employeeTasks', 'dailyWorkUploads', 'zoomLinks', 'formSubmissions', 'courses', 'courseMaterials', 'youtubeLinks', 'fees', 'classes', 'subjects', 'parcelDeliveries', 'studentTermMarkEntries', 'attendance'].includes(key)) {
         for (const item of cleanData) {
-          if (item && (item.id || item.name)) {
-            const docId = String(item.id || item.name).trim();
-            setDoc(doc(db, key, docId), { ...item, updatedAt: item.updatedAt || new Date().toISOString() }, { merge: true }).catch(() => {});
+          if (item && (item.id || item.name || (key === 'attendance' && item.studentId && item.date))) {
+            const rawDocId = key === 'attendance'
+              ? `${String(item.studentId || '').trim()}_${String(item.date || '').slice(0, 10)}`
+              : String(item.id || item.name).trim();
+            const docId = rawDocId.replace(/[/\\#?]/g, '_');
+            if (docId && docId !== '_') {
+              setDoc(doc(db, key, docId), { ...item, id: item.id || docId, updatedAt: item.updatedAt || new Date().toISOString() }, { merge: true }).catch(() => {});
+            }
           }
         }
       }
@@ -2181,36 +2186,23 @@ export const deleteMultipleStudents = async (
   return updatedStudents;
 };
 
-export const isZoomLinkExpired = (link: any): boolean => {
-  if (!link) return false;
+export const ZOOM_LINK_TTL_MS = 90 * 60 * 1000; // 1.5 hours (90 minutes)
 
-  const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
-  const now = Date.now();
-
-  // 1. Explicit expiresAt set on creation
-  if (link.expiresAt) {
-    const exp = new Date(link.expiresAt).getTime();
-    if (!isNaN(exp) && exp > 0) {
-      return now >= exp;
-    }
-  }
-
-  // 2. Class scheduled datetime
+const getZoomLinkReferenceTime = (link: any): number => {
   let classTime = 0;
-  if (link.datetime) {
+  if (link?.datetime) {
     const dt = new Date(link.datetime).getTime();
     if (!isNaN(dt) && dt > 0) classTime = dt;
   }
 
-  // 3. Creation / added timestamp
   let createdTime = 0;
-  if (link.createdAt) {
+  if (link?.createdAt) {
     const ct = new Date(link.createdAt).getTime();
     if (!isNaN(ct) && ct > 0) createdTime = ct;
-  } else if (link.dateAdded) {
+  } else if (link?.dateAdded) {
     const da = new Date(link.dateAdded).getTime();
     if (!isNaN(da) && da > 0) createdTime = da;
-  } else if (link.id) {
+  } else if (link?.id) {
     const numPart = String(link.id).replace(/[^0-9]/g, '');
     if (numPart.length >= 10) {
       const parsedId = Number(numPart.slice(0, 13));
@@ -2220,59 +2212,59 @@ export const isZoomLinkExpired = (link: any): boolean => {
     }
   }
 
-  // If neither time is available, do not delete
-  if (!classTime && !createdTime) {
-    return false;
+  if (!classTime && !createdTime) return 0;
+  // Anchor to whichever is later: scheduled class start time or creation time
+  return Math.max(classTime, createdTime);
+};
+
+export const isZoomLinkExpired = (link: any): boolean => {
+  if (!link) return false;
+
+  const now = Date.now();
+  const referenceTime = getZoomLinkReferenceTime(link);
+  const ttlExpiry = referenceTime > 0 ? referenceTime + ZOOM_LINK_TTL_MS : 0;
+
+  let explicitExpiry = 0;
+  if (link.expiresAt) {
+    const exp = new Date(link.expiresAt).getTime();
+    if (!isNaN(exp) && exp > 0) explicitExpiry = exp;
   }
 
-  // Live class zoom link expires 24 hours after class time or 24 hours after creation, whichever is later
-  const referenceTime = Math.max(classTime, createdTime);
-  return now >= (referenceTime + TWENTY_FOUR_HOURS_MS);
+  if (!ttlExpiry && !explicitExpiry) return false;
+
+  // Always enforce the 1.5-hour window even on older links saved with a 24h expiresAt
+  const effectiveExpiry = ttlExpiry && explicitExpiry
+    ? Math.min(ttlExpiry, explicitExpiry)
+    : (ttlExpiry || explicitExpiry);
+
+  return now >= effectiveExpiry;
 };
 
 export const getZoomLinkRemainingMs = (link: any): number => {
   if (!link) return 0;
-  const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
   const now = Date.now();
+  const referenceTime = getZoomLinkReferenceTime(link);
+  const ttlExpiry = referenceTime > 0 ? referenceTime + ZOOM_LINK_TTL_MS : 0;
 
+  let explicitExpiry = 0;
   if (link.expiresAt) {
     const exp = new Date(link.expiresAt).getTime();
-    if (!isNaN(exp) && exp > 0) return Math.max(0, exp - now);
+    if (!isNaN(exp) && exp > 0) explicitExpiry = exp;
   }
 
-  let classTime = 0;
-  if (link.datetime) {
-    const dt = new Date(link.datetime).getTime();
-    if (!isNaN(dt) && dt > 0) classTime = dt;
-  }
+  if (!ttlExpiry && !explicitExpiry) return ZOOM_LINK_TTL_MS;
 
-  let createdTime = 0;
-  if (link.createdAt) {
-    const ct = new Date(link.createdAt).getTime();
-    if (!isNaN(ct) && ct > 0) createdTime = ct;
-  } else if (link.dateAdded) {
-    const da = new Date(link.dateAdded).getTime();
-    if (!isNaN(da) && da > 0) createdTime = da;
-  } else if (link.id) {
-    const numPart = String(link.id).replace(/[^0-9]/g, '');
-    if (numPart.length >= 10) {
-      const parsedId = Number(numPart.slice(0, 13));
-      if (!isNaN(parsedId) && parsedId > 1600000000000 && parsedId < 2500000000000) {
-        createdTime = parsedId;
-      }
-    }
-  }
+  const effectiveExpiry = ttlExpiry && explicitExpiry
+    ? Math.min(ttlExpiry, explicitExpiry)
+    : (ttlExpiry || explicitExpiry);
 
-  const referenceTime = Math.max(classTime, createdTime);
-  if (!referenceTime) return TWENTY_FOUR_HOURS_MS;
-  const expiry = referenceTime + TWENTY_FOUR_HOURS_MS;
-  return Math.max(0, expiry - now);
+  return Math.max(0, effectiveExpiry - now);
 };
 
 export const formatZoomLinkRemaining = (linkOrMs: any): string => {
   const ms = typeof linkOrMs === 'number' ? linkOrMs : getZoomLinkRemainingMs(linkOrMs);
   if (ms <= 0) return "முடிந்தது (Expired)";
-  const totalMinutes = Math.floor(ms / (1000 * 60));
+  const totalMinutes = Math.ceil(ms / (1000 * 60));
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   if (hours > 0) {
@@ -2298,7 +2290,7 @@ export const purgeExpiredZoomLinks = async (): Promise<any[]> => {
     }
 
     if (expiredLinks.length > 0) {
-      console.log(`[Zoom Auto-Delete] Purging ${expiredLinks.length} expired E-Learning live class zoom links (>24 hours).`);
+      console.log(`[Zoom Auto-Delete] Purging ${expiredLinks.length} expired E-Learning live class zoom links (>1.5 hours).`);
       await saveZoomLinks(activeLinks);
       if (isFirebaseConfigured) {
         for (const exp of expiredLinks) {
@@ -2322,7 +2314,7 @@ export const getZoomLinks = async () => {
   const rawLinks = await getData('zoomLinks', []);
   const links = Array.isArray(rawLinks) ? rawLinks : [];
   
-  // Filter out any link older than 24 hours
+  // Filter out any link expired beyond 1.5 hours (90 minutes)
   const activeLinks = links.filter(l => !isZoomLinkExpired(l));
   
   // Asynchronously purge expired links from cloud & cache if any expired link found
@@ -2765,8 +2757,190 @@ export const saveStudentMenuLabels = async (labels: Partial<StudentMenuLabels>) 
   return saveData('studentMenuLabels', labels);
 };
 
-export const getAttendance = () => getData('attendance', []);
-export const saveAttendance = (attendance: any) => saveData('attendance', attendance);
+// ---------------- Attendance Helpers (Local Date + Zero-Loss Merge + Late & Leave Tracking) ----------------
+export const getLocalDateKey = (dateInput?: Date | string | number): string => {
+  const d = dateInput !== undefined ? new Date(dateInput) : new Date();
+  if (isNaN(d.getTime())) {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+export const normalizeAttendanceDate = (value: any): string => {
+  if (!value) return '';
+  const str = String(value).trim();
+  const ymd = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (ymd) {
+    return `${ymd[1]}-${ymd[2].padStart(2, '0')}-${ymd[3].padStart(2, '0')}`;
+  }
+  const dmy = str.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    return getLocalDateKey(parsed);
+  }
+  return str;
+};
+
+const getAttendanceRecordKey = (rec: any): string => {
+  const sId = String(rec?.studentId || '').trim().toLowerCase();
+  const dateKey = normalizeAttendanceDate(rec?.date);
+  return `${sId}__${dateKey}`;
+};
+
+const getAttendanceTimestamp = (rec: any): number => {
+  const t = rec?.updatedAt || rec?.leftAt || rec?.joinedAt || rec?.createdAt || '';
+  if (!t) return 0;
+  const ms = new Date(t).getTime();
+  return isNaN(ms) ? 0 : ms;
+};
+
+export const mergeAttendanceRecords = (existing: any[], incoming: any[]): any[] => {
+  const map = new Map<string, any>();
+  const addList = (list: any[]) => {
+    if (!Array.isArray(list)) return;
+    for (const raw of list) {
+      if (!raw || !raw.studentId || !raw.date) continue;
+      const dateKey = normalizeAttendanceDate(raw.date);
+      if (!dateKey) continue;
+      const normalized = {
+        ...raw,
+        studentId: String(raw.studentId).trim(),
+        date: dateKey
+      };
+      const key = getAttendanceRecordKey(normalized);
+      const prev = map.get(key);
+      if (!prev) {
+        map.set(key, normalized);
+      } else {
+        const prevTs = getAttendanceTimestamp(prev);
+        const nextTs = getAttendanceTimestamp(normalized);
+        const winner = nextTs >= prevTs ? normalized : prev;
+        const loser = nextTs >= prevTs ? prev : normalized;
+        map.set(key, {
+          ...loser,
+          ...winner,
+          // Preserve attendance metadata if winner doesn't carry it
+          joinedAt: winner.joinedAt || loser.joinedAt,
+          leftAt: winner.leftAt || loser.leftAt,
+          durationMinutes: winner.durationMinutes ?? loser.durationMinutes,
+          leftEarly: winner.leftEarly ?? loser.leftEarly,
+          isLate: winner.isLate ?? loser.isLate,
+          isPresent: winner.isPresent ?? loser.isPresent,
+          lateMinutes: winner.lateMinutes ?? loser.lateMinutes,
+          rollNo: winner.rollNo || loser.rollNo,
+          studentName: winner.studentName || loser.studentName,
+          grade: winner.grade || loser.grade,
+        });
+      }
+    }
+  };
+  addList(existing);
+  addList(incoming);
+  return Array.from(map.values()).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+};
+
+export const getAttendance = async (): Promise<any[]> => {
+  const remote = await getData('attendance', []);
+  let local: any[] = [];
+  try {
+    const rawLocal = safeGetItem('attendance');
+    if (rawLocal && rawLocal !== 'undefined' && rawLocal !== 'null') {
+      const parsed = JSON.parse(rawLocal);
+      if (Array.isArray(parsed)) local = parsed;
+    }
+  } catch {}
+  return mergeAttendanceRecords(local, Array.isArray(remote) ? remote : []);
+};
+
+export const saveAttendance = async (attendance: any[]) => {
+  // Always merge with currently stored local + remote records so past dates are NEVER wiped out
+  let local: any[] = [];
+  try {
+    const rawLocal = safeGetItem('attendance');
+    if (rawLocal && rawLocal !== 'undefined' && rawLocal !== 'null') {
+      const parsed = JSON.parse(rawLocal);
+      if (Array.isArray(parsed)) local = parsed;
+    }
+  } catch {}
+  const merged = mergeAttendanceRecords(local, Array.isArray(attendance) ? attendance : []);
+  return saveData('attendance', merged);
+};
+
+export const upsertAttendanceRecord = async (record: {
+  id?: string;
+  studentId: string;
+  studentName?: string;
+  rollNo?: string;
+  grade?: string;
+  date: string;
+  status: 'Present' | 'Absent' | 'Leave' | 'Late';
+  isLate?: boolean;
+  isPresent?: boolean;
+  lateMinutes?: number;
+  leftEarly?: boolean;
+  joinedAt?: string;
+  leftAt?: string;
+  durationMinutes?: number;
+  classTitle?: string;
+  classStartTime?: string;
+  source?: string;
+}): Promise<any[]> => {
+  const currentAll = await getAttendance();
+  const dateKey = normalizeAttendanceDate(record.date);
+  const sId = String(record.studentId).trim();
+  const nowIso = new Date().toISOString();
+  const existing = currentAll.find(
+    (a: any) => String(a.studentId).trim() === sId && normalizeAttendanceDate(a.date) === dateKey
+  );
+
+  const mergedRecord = {
+    ...(existing || {}),
+    ...record,
+    id: record.id || existing?.id || `${sId}_${dateKey}`,
+    studentId: sId,
+    date: dateKey,
+    isPresent: record.isPresent ?? (record.status === 'Present' || record.status === 'Late'),
+    isLate: record.isLate ?? (record.status === 'Late'),
+    joinedAt: record.joinedAt || existing?.joinedAt,
+    updatedAt: nowIso
+  };
+
+  const mergedAll = mergeAttendanceRecords(currentAll, [mergedRecord]);
+  await saveData('attendance', mergedAll);
+  return mergedAll;
+};
+
+export const recordAttendanceLeave = async (
+  studentId: string,
+  dateInput: string,
+  leftAtIso: string,
+  durationMinutes: number
+): Promise<any[]> => {
+  const currentAll = await getAttendance();
+  const dateKey = normalizeAttendanceDate(dateInput);
+  const sId = String(studentId).trim();
+  const existing = currentAll.find(
+    (a: any) => String(a.studentId).trim() === sId && normalizeAttendanceDate(a.date) === dateKey
+  );
+  if (!existing) return currentAll;
+
+  const isEarly = durationMinutes < 55;
+  const updated = {
+    ...existing,
+    leftAt: leftAtIso,
+    durationMinutes: Math.max(existing.durationMinutes || 0, durationMinutes),
+    leftEarly: isEarly ? true : (existing.leftEarly || false),
+    updatedAt: new Date().toISOString()
+  };
+
+  const mergedAll = mergeAttendanceRecords(currentAll, [updated]);
+  await saveData('attendance', mergedAll);
+  return mergedAll;
+};
 
 export const getSchedule = () => getData('schedule', []);
 export const saveSchedule = (schedule: any) => saveData('schedule', schedule);

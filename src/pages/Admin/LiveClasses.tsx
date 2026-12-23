@@ -4,6 +4,7 @@ import {
   saveZoomLinks,
   deleteZoomLink,
   formatZoomLinkRemaining,
+  ZOOM_LINK_TTL_MS,
   getSubjects,
   saveSubjects,
   getClasses,
@@ -93,7 +94,7 @@ export default function LiveClasses() {
     };
     window.addEventListener('db_updated', handleDbUpdate);
 
-    // Periodic auto-check every 30 seconds to clean up expired links (>24 hours)
+    // Periodic auto-check every 30 seconds to clean up expired links (>1.5 hours)
     const interval = setInterval(() => {
       getZoomLinks().then(data => setLinks(Array.isArray(data) ? data : []));
     }, 30000);
@@ -321,7 +322,7 @@ export default function LiveClasses() {
       const nowIso = new Date().toISOString();
       const scheduledMs = formData.datetime ? new Date(formData.datetime).getTime() : Date.now();
       const refMs = Math.max(Date.now(), isNaN(scheduledMs) ? Date.now() : scheduledMs);
-      const expiresAt = new Date(refMs + (24 * 60 * 60 * 1000)).toISOString();
+      const expiresAt = new Date(refMs + ZOOM_LINK_TTL_MS).toISOString();
 
       const newLink = {
         id: "zoom_" + Date.now().toString(),
@@ -336,7 +337,7 @@ export default function LiveClasses() {
         passcode: formData.passcode.trim(),
         createdAt: nowIso,
         dateAdded: nowIso,
-        autoDeleteIn24h: true,
+        autoDeleteIn90m: true,
         expiresAt: expiresAt,
         updatedAt: nowIso
       };
@@ -353,7 +354,7 @@ export default function LiveClasses() {
           subject: targetSubjects[0],
           subjects: targetSubjects,
           title: "புதிய Zoom வகுப்பு!",
-          message: `${targetSubjects.join(', ')}: ${formData.title} வகுப்பு நேரலைக்காக சேர்க்கப்பட்டுள்ளது. (24 மணி நேரத்தில் நீக்கப்படும்)`,
+          message: `${targetSubjects.join(', ')}: ${formData.title} வகுப்பு நேரலைக்காக சேர்க்கப்பட்டுள்ளது. (1.5 மணி நேரத்தில் நீக்கப்படும்)`,
           type: 'zoom_class',
           createdAt: new Date().toISOString()
         });
@@ -607,13 +608,13 @@ export default function LiveClasses() {
                   />
                 </div>
 
-                {/* 24-Hour Auto-Delete Info Card */}
+                {/* 1.5-Hour Auto-Delete Info Card */}
                 <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 flex items-start gap-2">
                   <Clock size={16} className="text-amber-600 mt-0.5 shrink-0" />
                   <div>
-                    <span className="font-bold">⏳ 24 மணி நேரத் தானியங்கி நீக்கம்:</span>
+                    <span className="font-bold">⏳ 1.5 மணி நேரத் தானியங்கி நீக்கம்:</span>
                     <p className="mt-0.5 text-amber-800 leading-relaxed">
-                      இந்த ஈ-லேர்னிங் Live Zoom இணைப்பு சேர்க்கப்பட்ட / வகுப்பு முடிந்த <strong>24 மணி நேரத்தில்</strong> மாணவர் தளம் மற்றும் கணினியிலிருந்து தானாகவே நிரந்தரமாக நீக்கப்படும்.
+                      இந்த ஈ-லேர்னிங் Live Zoom இணைப்பு வகுப்பு ஆரம்பித்த <strong>1.5 மணி நேரத்தில் (90 நிமிடம்)</strong> மாணவர் தளம் மற்றும் கணினியிலிருந்து தானாகவே நிரந்தரமாக நீக்கப்படும்.
                     </p>
                   </div>
                 </div>
@@ -762,7 +763,7 @@ export default function LiveClasses() {
               <div className="flex items-center gap-3 mb-2 flex-wrap">
                 <h1 className="text-3xl md:text-4xl font-bold">Live Classes</h1>
                 <span className="bg-amber-400/90 text-amber-950 text-xs font-bold px-3 py-1 rounded-full flex items-center gap-1.5 shadow-sm">
-                  <Clock size={14} /> 24 மணி நேர ஆட்டோ டெலீட் (Auto-Delete)
+                  <Clock size={14} /> 1.5 மணி நேர ஆட்டோ டெலீட் (Auto-Delete)
                 </span>
               </div>
               <p className="text-blue-100 text-lg mb-4">Manage Zoom Meetings & Virtual Classrooms</p>
@@ -770,7 +771,7 @@ export default function LiveClasses() {
                 <span className="bg-black/20 px-3 py-1.5 rounded-full backdrop-blur-sm">Interactive Learning</span>
                 <span className="bg-black/20 px-3 py-1.5 rounded-full backdrop-blur-sm">All Grades & Subjects</span>
                 <span className="bg-emerald-500/30 text-emerald-200 border border-emerald-400/30 px-3 py-1.5 rounded-full backdrop-blur-sm flex items-center gap-1.5">
-                  <ShieldCheck size={14} /> 24h Auto-Purge Active
+                  <ShieldCheck size={14} /> 1.5h Auto-Purge Active
                 </span>
               </div>
             </div>
@@ -787,7 +788,7 @@ export default function LiveClasses() {
           <div>
             <span className="font-bold">ஈ-லேர்னிங் நேரலை வகுப்புகள் பாதுகாப்பு விதி:</span>
             <p className="text-xs text-amber-800 mt-0.5">
-              நீங்கள் சேர்க்கும் ஈ-லேர்னிங் Live Zoom இணைப்புகள் அனைத்தும் 24 மணி நேரத்தில் தானாகவே கணினியிலிருந்தும் மாணவர் போர்ட்டலிலிருந்தும் நிரந்தரமாக நீக்கப்பட்டுவிடும். மேலும், குறிப்பிட்ட பாடத்தைத் தெரிவு செய்த மாணவர்களுக்கு மட்டுமே லிங்க் காண்பிக்கப்படும்.
+              நீங்கள் சேர்க்கும் ஈ-லேர்னிங் Live Zoom இணைப்புகள் அனைத்தும் வகுப்பு ஆரம்பித்த 1.5 மணி நேரத்தில் (90 நிமிடம்) தானாகவே கணினியிலிருந்தும் மாணவர் போர்ட்டலிலிருந்தும் நிரந்தரமாக நீக்கப்பட்டுவிடும். மேலும், குறிப்பிட்ட பாடத்தைத் தெரிவு செய்த மாணவர்களுக்கு மட்டுமே லிங்க் காண்பிக்கப்படும்.
             </p>
           </div>
         </div>
