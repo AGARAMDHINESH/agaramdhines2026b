@@ -112,6 +112,7 @@ export default defineConfig(({mode}) => {
         workbox: {
           maximumFileSizeToCacheInBytes: 10000000, // 10 MB
           globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
+          globIgnores: ['assets/aistudio/**'],
           navigateFallbackDenylist: [/^\/api\//],
         }
       })
