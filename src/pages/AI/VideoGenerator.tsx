@@ -49,15 +49,8 @@ export default function VideoGenerator() {
 
       const downloadLink = operation.response?.generatedVideos?.[0]?.video?.uri;
       if (downloadLink) {
-        const apiKey = process.env.GEMINI_API_KEY;
-        const response = await fetch(downloadLink, {
-          method: "GET",
-          headers: {
-            "x-goog-api-key": apiKey || "",
-          },
-        });
-        const blob = await response.blob();
-        setVideoUrl(URL.createObjectURL(blob));
+        // Security: Never attach server GEMINI_API_KEY from browser code.
+        setVideoUrl(downloadLink);
       }
     } catch (error) {
       console.error(error);

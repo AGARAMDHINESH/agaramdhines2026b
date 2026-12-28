@@ -60,7 +60,7 @@ export const DEFAULT_TAMIL_ASAN_SETTINGS: TamilAsanSettings = {
   systemPromptAddon: "நீங்கள் அகரம் தினேஷ் ஆன்லைன் அகாடமியின் தலைமைத் தமிழ் ஆசான் திரு. தினேஷ்குமார் அவர்களின் டிஜிட்டல் பிரதிநிதி. மாணவர்களின் சந்தேகங்களை அன்பாகவும், இலக்கண/இலக்கிய துல்லியத்துடனும், எளிய தமிழ் நடையிலும் விளக்குங்கள்.",
   voiceCloningEnabled: true,
   voiceProvider: 'elevenlabs',
-  elevenLabsApiKey: "sk_bd3550c82531e68e929818dd5c639a5aa4b7d43bdce4d778",
+  elevenLabsApiKey: "",
   elevenLabsVoiceId: "OUBMjq0LvBjb07bhwD3H",
   voiceSampleUrl: "",
   welcomeAudioUrl: "",
@@ -77,14 +77,16 @@ export const getTamilAsanSettings = async (): Promise<TamilAsanSettings> => {
   return {
     ...DEFAULT_TAMIL_ASAN_SETTINGS,
     ...loaded,
-    elevenLabsApiKey: (loaded?.elevenLabsApiKey && loaded.elevenLabsApiKey.startsWith("sk_")) ? loaded.elevenLabsApiKey : DEFAULT_TAMIL_ASAN_SETTINGS.elevenLabsApiKey,
+    // Secret API keys are managed strictly on the server via ELEVENLABS_API_KEY
+    elevenLabsApiKey: "",
     elevenLabsVoiceId: (loaded?.elevenLabsVoiceId && loaded.elevenLabsVoiceId.trim()) ? loaded.elevenLabsVoiceId : DEFAULT_TAMIL_ASAN_SETTINGS.elevenLabsVoiceId,
     voiceProvider: 'elevenlabs'
   };
 };
 
 export const saveTamilAsanSettings = async (settings: TamilAsanSettings): Promise<void> => {
-  return saveData('tamilAsanSettings', settings);
+  const sanitized: TamilAsanSettings = { ...settings, elevenLabsApiKey: "" };
+  return saveData('tamilAsanSettings', sanitized);
 };
 
 /**
@@ -848,10 +850,9 @@ export const playTeacherVoice = async (
     .replace(/[\u{1F300}-\u{1F9FF}]/gu, '') // strip emoji icons from TTS speech
     .slice(0, 2000); // Allow full conversational answer up to 2000 chars
 
-  // 1. Try ElevenLabs Cloned Voice via secure server-side proxy (Bypasses Browser CORS restrictions)
-  const elevenKey = settings.elevenLabsApiKey?.trim();
+  // 1. Try ElevenLabs Cloned Voice via secure server-side proxy (uses server ELEVENLABS_API_KEY only)
   const elevenVoice = settings.elevenLabsVoiceId?.trim();
-  const shouldUseEleven = settings.voiceProvider === 'elevenlabs' || (elevenKey && elevenVoice);
+  const shouldUseEleven = settings.voiceProvider === 'elevenlabs';
 
   if (shouldUseEleven) {
     try {
@@ -863,7 +864,6 @@ export const playTeacherVoice = async (
         body: JSON.stringify({
           text: cleanSpeechText,
           voiceId: elevenVoice,
-          apiKey: elevenKey,
           stability: 0.5,
           similarity_boost: 0.85
         })

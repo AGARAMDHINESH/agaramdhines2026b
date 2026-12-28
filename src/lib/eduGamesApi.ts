@@ -308,10 +308,22 @@ export const eduApi = async <T = any>(endpoint: string, options: ApiOptions = {}
     "Content-Type": "application/json",
   };
 
-  if (options.isAdmin) {
-    headers["x-edu-admin-key"] = "AGARAM_MAIN_ADMIN_PORTAL";
-  } else if (options.authToken) {
+  if (options.authToken) {
     headers["Authorization"] = `Bearer ${options.authToken}`;
+  } else if (options.isAdmin) {
+    // Admin requests use a Bearer session token or a user-provided runtime admin key held in sessionStorage.
+    try {
+      const runtimeAdminKey = sessionStorage.getItem("agaram_edu_admin_key") || "";
+      if (runtimeAdminKey.trim()) {
+        headers["x-edu-admin-key"] = runtimeAdminKey.trim();
+      }
+    } catch {
+      // ignore storage errors
+    }
+    const session = getEduGamesSession();
+    if (session?.token) {
+      headers["Authorization"] = `Bearer ${session.token}`;
+    }
   } else if (!options.skipAuth) {
     const session = getEduGamesSession();
     if (session?.token) {

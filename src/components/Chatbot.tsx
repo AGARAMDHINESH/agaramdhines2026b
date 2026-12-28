@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect } from 'react';
 import { MessageSquare, X, Send, Bot, User, ImagePlus, Sparkles, GraduationCap } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { getChatbotSettings } from '../lib/db';
-import { GoogleGenAI } from '@google/genai';
 import TamilAsanChat from './TamilAsanChat';
 
 interface Message {
@@ -518,24 +517,9 @@ export default function Chatbot() {
             throw new Error("Server API call error");
           }
         } catch {
-          const apiKey = import.meta.env.VITE_GEMINI_API_KEY || process.env.GEMINI_API_KEY;
-          if (apiKey) {
-            try {
-              const ai = new GoogleGenAI({ apiKey });
-              const response = await ai.models.generateContent({
-                model: "gemini-flash-lite-latest",
-                contents: { parts }
-              });
-              botReply = response.text || "மன்னிக்கவும், எனக்கு புரியவில்லை.";
-              options = MAIN_MENU_OPTIONS;
-            } catch {
-              botReply = 'வணக்கம்! அகரம் தினேஸ் அகாடமிக்கு வரவேற்கிறோம். தங்களுக்கு எந்த வகுப்பிற்கான விபரம் வேண்டும் என்பதை கீழே தேர்ந்தெடுக்கவும் அல்லது எங்களை WhatsApp (0778054232) என்ற எண்ணில் தொடர்பு கொள்ளவும்.';
-              options = ['Grade 06', 'Grade 07', 'Grade 08', 'Grade 09', 'Grade 10', 'Grade 11', 'Fees', 'Contact'];
-            }
-          } else {
-            botReply = 'வணக்கம்! அகரம் தினேஸ் அகாடமிக்கு வரவேற்கிறோம். தங்களுக்கு எந்த வகுப்பிற்கான விபரம் வேண்டும் என்பதை கீழே தேர்ந்தெடுக்கவும் அல்லது எங்களை WhatsApp (0778054232) என்ற எண்ணில் தொடர்பு கொள்ளவும்.';
-            options = ['Grade 06', 'Grade 07', 'Grade 08', 'Grade 09', 'Grade 10', 'Grade 11', 'Fees', 'Contact'];
-          }
+          // Security: Never call Gemini directly from the browser with client-side API keys.
+          botReply = 'வணக்கம்! அகரம் தினேஸ் அகாடமிக்கு வரவேற்கிறோம். தங்களுக்கு எந்த வகுப்பிற்கான விபரம் வேண்டும் என்பதை கீழே தேர்ந்தெடுக்கவும் அல்லது எங்களை WhatsApp (0778054232) என்ற எண்ணில் தொடர்பு கொள்ளவும்.';
+          options = ['Grade 06', 'Grade 07', 'Grade 08', 'Grade 09', 'Grade 10', 'Grade 11', 'Fees', 'Contact'];
         }
       }
 

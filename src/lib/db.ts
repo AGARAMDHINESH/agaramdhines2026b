@@ -921,7 +921,7 @@ export const saveData = async (key: string, data: any) => {
 
 export const getAdminSettings = () => getData('adminSettings', {
   username: "agaramdhines",
-  password: "0756452527Dd",
+  password: "",
   email: "Ddhinesnivas111@gmail.com",
   profileImage: "/logo.png",
   instituteName: "Agaram Dhines Online Academy"

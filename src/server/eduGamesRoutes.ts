@@ -12,6 +12,7 @@ import {
 } from "./engines/registry";
 import { ExtendedGamePayload } from "./engines/batchAEngines";
 import { stripGameAnswerKeysForStudent } from "./engines/liveSanitizer";
+import { authRateLimiter, aiRateLimiter } from "./security";
 
 const router = express.Router();
 
@@ -26,11 +27,12 @@ const router = express.Router();
 const FIREBASE_PROJECT_ID = "agaram-dhines-online-academy";
 const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents`;
 const TOKEN_SECRET =
-  process.env.EDU_GAMES_SECRET ||
-  process.env.GEMINI_API_KEY ||
-  process.env.GOOGLE_API_KEY ||
-  process.env.GOOGLE_GEMINI_API_KEY ||
-  "agaram-dhines-edu-games-hmac-secret-2026-isolated";
+  (process.env.EDU_GAMES_SECRET || "").trim() ||
+  (process.env.EDU_GAMES_HMAC_SECRET || "").trim() ||
+  (process.env.GEMINI_API_KEY || "").trim() ||
+  (process.env.GOOGLE_API_KEY || "").trim() ||
+  (process.env.GOOGLE_GEMINI_API_KEY || "").trim() ||
+  crypto.randomBytes(32).toString("hex");
 
 const STORE_FILE = process.env.VERCEL
   ? path.join("/tmp", "edu-games-store.json")
@@ -337,9 +339,17 @@ const verifyToken = (token: string | undefined): TokenPayload | null => {
   }
 };
 
+const safeTimingEqual = (a: string, b: string): boolean => {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+};
+
 const extractAuth = (req: Request): TokenPayload | null => {
-  const adminHeader = req.headers["x-edu-admin-key"];
-  if (adminHeader === "AGARAM_MAIN_ADMIN_PORTAL") {
+  const configuredAdminKey = (process.env.EDU_GAMES_ADMIN_KEY || "").trim();
+  const adminHeader = String(req.headers["x-edu-admin-key"] || "").trim();
+  if (configuredAdminKey && adminHeader && safeTimingEqual(adminHeader, configuredAdminKey)) {
     return {
       id: "main_admin",
       role: "admin",
@@ -419,6 +429,8 @@ const rankParticipants = (participants: any[]): any[] => {
 // ============================================================================
 // 1. AUTHENTICATION & SCHOOL CODE ENDPOINTS
 // ============================================================================
+
+router.use("/auth", authRateLimiter);
 
 router.post("/auth/register-teacher", async (req: Request, res: Response) => {
   try {
@@ -1293,7 +1305,8 @@ export const lookupPublicGamePreviewForOg = async (identifier: string) => {
 router.get("/games", async (req: Request, res: Response) => {
   try {
     const auth = extractAuth(req);
-    const isPaidStudentReq = req.query.paidStudent === "true" || auth?.accountType === "paid";
+    if (!auth) return res.status(401).json({ error: "Unauthorized" });
+    const isPaidStudentReq = auth.accountType === "paid" || (req.query.paidStudent === "true" && (auth.role === "student" || auth.role === "admin"));
     const allGames = await listCollection("games");
 
     // Paid Academy Student Portal: Official Admin (PAID_STUDENTS + Admin PUBLIC) FIRST,
@@ -3031,7 +3044,7 @@ const recordStudentGenerationSuccess = (userId: string): void => {
   studentGenerationBucket.set(userId, recent);
 };
 
-router.post("/generate-from-material", async (req: Request, res: Response) => {
+router.post("/generate-from-material", aiRateLimiter, async (req: Request, res: Response) => {
   try {
     const auth = extractAuth(req);
     if (!auth || !["admin", "teacher", "student"].includes(auth.role)) {

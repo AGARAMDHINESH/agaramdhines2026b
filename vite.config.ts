@@ -133,7 +133,7 @@ export default defineConfig(({mode}) => {
       }
     },
     define: {
-      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
+      // Server-side API keys (GEMINI_API_KEY, ELEVENLABS_API_KEY) must NEVER be injected into the browser bundle.
     },
     resolve: {
       alias: {

@@ -400,17 +400,10 @@ export default function ChatbotSettings() {
                           className="w-full p-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 text-sm"
                         />
                       </div>
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">ElevenLabs API Key</label>
-                        <input
-                          type="password"
-                          placeholder="sk_..."
-                          value={asanSettings.elevenLabsApiKey || ''}
-                          onChange={(e) => setAsanSettings({ ...asanSettings, elevenLabsApiKey: e.target.value })}
-                          className="w-full p-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 text-sm font-mono"
-                        />
-                        <p className="text-xs text-gray-500 mt-1">
-                          முக்கியம்: API Key கட்டாயம் <strong>sk_</strong> எனத் தொடங்க வேண்டும் (Key ID அல்ல). ElevenLabs Dashboard → API Keys-ல் புதிய Secret Key உருவாக்கி நகலெடுக்கவும்.
+                      <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg">
+                        <p className="text-xs font-semibold text-emerald-800">பாதுகாப்பு அமைப்பு (Server-Side API Key)</p>
+                        <p className="text-xs text-emerald-700 mt-1">
+                          பாதுகாப்பு காரணங்களுக்காக ElevenLabs API Key இப்போது சர்வர் Environment Variables (<code>ELEVENLABS_API_KEY</code>) மூலமாக மட்டுமே பயன்படுத்தப்படுகிறது. Browser / Database-இல் Secret Key சேமிக்கப்படாது.
                         </p>
                       </div>
                     </>

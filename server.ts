@@ -3,6 +3,12 @@ import fs from "fs";
 import path from "path";
 import { GoogleGenAI } from "@google/genai";
 import eduGamesRoutes, { lookupPublicGamePreviewForOg } from "./src/server/eduGamesRoutes";
+import {
+  securityHeadersMiddleware,
+  strictCorsMiddleware,
+  apiRateLimiter,
+  aiRateLimiter,
+} from "./src/server/security";
 
 const escapeHtmlAttr = (str: string): string =>
   String(str || "")
@@ -36,8 +42,13 @@ const injectEduGameOgTags = (
 
 async function startServer() {
   const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", 1);
   const PORT = Number(process.env.PORT) || 3000;
 
+  app.use(securityHeadersMiddleware);
+  app.use("/api", strictCorsMiddleware);
+  app.use("/api", apiRateLimiter);
   app.use(express.json({ limit: "25mb" }));
 
   // Isolated AGARAM DHINES EDU GAMES API (separate from paid academy data)
@@ -54,7 +65,7 @@ async function startServer() {
 
   // Dedicated Grounded Tamil Asan Endpoint:
   // Strictly answers using the teacher's official curriculum/notes context with pinpoint accuracy
-  app.post("/api/tamil-asan/ask", async (req, res) => {
+  app.post("/api/tamil-asan/ask", aiRateLimiter, async (req, res) => {
     try {
       const {
         message,
@@ -241,7 +252,7 @@ async function startServer() {
   });
 
   // Legacy Tamil Asan AI Chatbot API Endpoint (also supports /api/tamil-asan)
-  app.post("/api/tamil-asan", async (req, res) => {
+  app.post("/api/tamil-asan", aiRateLimiter, async (req, res) => {
     try {
       const { 
         parts, 
@@ -312,23 +323,24 @@ async function startServer() {
   });
 
   // ElevenLabs Text-to-Speech Proxy (Bypasses Browser CORS restrictions & handles secrets safely)
-  app.post("/api/elevenlabs-tts", async (req, res) => {
+  app.post("/api/elevenlabs-tts", aiRateLimiter, async (req, res) => {
     try {
       const { 
         text, 
         voiceId: customVoiceId, 
-        apiKey: customApiKey, 
         stability = 0.5, 
         similarity_boost = 0.85 
       } = req.body;
 
-      const apiKey = (customApiKey && String(customApiKey).trim()) || process.env.ELEVENLABS_API_KEY || "sk_bd3550c82531e68e929818dd5c639a5aa4b7d43bdce4d778";
-      const voiceId = (customVoiceId && String(customVoiceId).trim()) || process.env.ELEVENLABS_VOICE_ID || "OUBMjq0LvBjb07bhwD3H";
+      // Always read ElevenLabs secret key strictly from server environment variables
+      const apiKey = (process.env.ELEVENLABS_API_KEY || "").trim();
+      const rawVoiceId = (customVoiceId && String(customVoiceId).trim()) || (process.env.ELEVENLABS_VOICE_ID || "").trim() || "OUBMjq0LvBjb07bhwD3H";
+      const voiceId = /^[A-Za-z0-9_-]{8,64}$/.test(rawVoiceId) ? rawVoiceId : "";
 
       if (!apiKey) {
         return res.status(200).json({ 
           fallback: true,
-          error: "ElevenLabs API Key வழங்கப்படவில்லை. அமைப்புகளில் (Settings) ElevenLabs API Key-ஐ வழங்கவும்." 
+          error: "ElevenLabs API Key சர்வர் சூழலில் (ELEVENLABS_API_KEY) இணைக்கப்படவில்லை. உலாவித் தமிழ் குரல் பயன்படுத்தப்படுகிறது." 
         });
       }
 
@@ -410,7 +422,7 @@ async function startServer() {
 
   // Dedicated Lesson Image Generation Endpoint
   // Generates lesson illustration using Gemini image models (e.g. gemini-3.1-flash-image / gemini-3.1-flash-lite-image)
-  app.post("/api/tamil-asan/generate-image", async (req, res) => {
+  app.post("/api/tamil-asan/generate-image", aiRateLimiter, async (req, res) => {
     try {
       const {
         prompt,
@@ -661,4 +673,7 @@ Output ONLY the detailed English visual prompt (around 50 to 90 words), no markd
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error("Fatal server startup error:", err);
+  process.exit(1);
+});

@@ -7,9 +7,18 @@
 import type { IncomingMessage, ServerResponse } from "http";
 import express from "express";
 import eduGamesRoutes from "../src/server/eduGamesRoutes";
+import {
+  securityHeadersMiddleware,
+  strictCorsMiddleware,
+  apiRateLimiter,
+} from "../src/server/security";
 
 const app = express();
 app.disable("x-powered-by");
+app.set("trust proxy", 1);
+app.use(securityHeadersMiddleware);
+app.use(strictCorsMiddleware);
+app.use(apiRateLimiter);
 
 const jsonParser = express.json({ limit: "25mb" });
 app.use((req, res, next) => {

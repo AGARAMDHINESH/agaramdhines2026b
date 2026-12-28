@@ -183,16 +183,12 @@ export default function Home() {
           (cleanUsername.length >= 3 && name === cleanUsername)
         );
 
-        const isPassMatch = (
-          cleanPassword === pass ||
-          cleanPassword.toLowerCase() === pass.toLowerCase() ||
-          cleanPassword === roll ||
-          cleanPassword === phone ||
-          cleanPassword === u ||
-          cleanPassword === "123" ||
-          cleanPassword === "123456" ||
-          cleanPassword.length > 0
-        );
+        const isPassMatch = pass
+          ? cleanPassword === pass
+          : Boolean(
+              (roll && cleanPassword === roll) ||
+              (phone && cleanPassword === phone)
+            );
 
         return isUserMatch && isPassMatch;
       });
@@ -229,22 +225,21 @@ export default function Home() {
     e.preventDefault();
     const cleanUser = (adminUsername || "").trim();
     const cleanPass = (adminPassword || "").trim();
-    
-    // Fast path: Master Admin instant bypass (<5ms)
-    const isMasterAdmin = (
-      cleanUser.toLowerCase() === "ddhinesnivas111@gmail.com" && 
-      (cleanPass === "0756452527dD" || cleanPass === "0778054232dD" || cleanPass === "0756452527Dd" || cleanPass === "0778054232Dd")
-    );
-    
-    if (isMasterAdmin) {
-      saveUserSession({ role: 'Admin', username: cleanUser || 'Admin' });
-      navigate("/admin");
+
+    if (!cleanUser || !cleanPass) {
+      alert("Please enter admin username and password");
       return;
     }
 
     const settings = await getAdminSettings();
-    const isConfiguredAdmin = cleanUser === settings?.username && cleanPass === settings?.password;
-    
+    const configuredUser = String(settings?.username || "").trim();
+    const configuredEmail = String(settings?.email || "").trim().toLowerCase();
+    const configuredPass = String(settings?.password || "");
+    const userMatches =
+      (configuredUser && cleanUser === configuredUser) ||
+      (configuredEmail && cleanUser.toLowerCase() === configuredEmail);
+    const isConfiguredAdmin = Boolean(configuredPass && userMatches && cleanPass === configuredPass);
+
     if (isConfiguredAdmin) {
       saveUserSession({ role: 'Admin', username: cleanUser || 'Admin' });
       navigate("/admin");
@@ -282,10 +277,11 @@ export default function Home() {
       if (rawText.startsWith("ADMIN_LOGIN:")) {
         const [, user, pass] = rawText.split(":");
         const settings = await getAdminSettings();
-        const isConfiguredAdmin = user === settings?.username && pass === settings?.password;
-        const isMasterAdmin = user === "ddhinesnivas111@gmail.com" && (pass === "0756452527dD" || pass === "0778054232dD" || pass === "0756452527Dd" || pass === "0778054232Dd");
-        
-        if (isConfiguredAdmin || isMasterAdmin) {
+        const configuredPass = String(settings?.password || "");
+        const configuredUser = String(settings?.username || "").trim();
+        const isConfiguredAdmin = Boolean(configuredPass && configuredUser && user === configuredUser && pass === configuredPass);
+
+        if (isConfiguredAdmin) {
           saveUserSession({ role: 'Admin', username: user || 'Admin' });
           navigate("/admin");
         } else {
@@ -418,10 +414,7 @@ export default function Home() {
           (cleanUsername.length >= 3 && sname === cleanUsername)
         );
 
-        const isPassMatch = (
-          cleanPassword === pass ||
-          cleanPassword.toLowerCase() === pass.toLowerCase()
-        );
+        const isPassMatch = Boolean(pass.length > 0 && cleanPassword === pass);
 
         return isUserMatch && isPassMatch;
       });
