@@ -2,13 +2,40 @@ import express from "express";
 import fs from "fs";
 import path from "path";
 import { GoogleGenAI } from "@google/genai";
+import nodemailer from "nodemailer";
 import eduGamesRoutes, { lookupPublicGamePreviewForOg } from "./src/server/eduGamesRoutes";
 import {
   securityHeadersMiddleware,
   strictCorsMiddleware,
   apiRateLimiter,
   aiRateLimiter,
+  createRateLimiter,
 } from "./src/server/security";
+
+const emailRateLimiter = createRateLimiter({
+  keyPrefix: "email",
+  windowMs: 5 * 60 * 1000, // 5 minutes
+  maxRequests: 10,
+  message:
+    "மின்னஞ்சல் அனுப்பும் வரம்பை அடைந்துவிட்டீர்கள். தயவுசெய்து சில நிமிடங்கள் கழித்து மீண்டும் முயற்சிக்கவும். (Email rate limit exceeded.)",
+});
+
+const getSmtpConfig = () => {
+  const host = (process.env.SMTP_HOST || "").trim();
+  const user = (process.env.SMTP_USER || "").trim();
+  const pass = process.env.SMTP_PASS || "";
+  const port = Number(process.env.SMTP_PORT) || 587;
+  const secure = String(process.env.SMTP_SECURE || "").toLowerCase() === "true" || port === 465;
+  const from = (process.env.SMTP_FROM || user || "").trim();
+  const configured = Boolean(host && user && pass && from);
+  return { configured, host, user, pass, port, secure, from };
+};
+
+const isValidSingleEmail = (value: string): boolean => {
+  const cleaned = value.trim();
+  if (!cleaned || cleaned.length > 254 || /[\r\n,;<>]/.test(cleaned)) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned);
+};
 
 const escapeHtmlAttr = (str: string): string =>
   String(str || "")
@@ -61,6 +88,110 @@ async function startServer() {
       hasGeminiKey: !!process.env.GEMINI_API_KEY,
       timestamp: new Date().toISOString() 
     });
+  });
+
+  // Email Configuration Status (never exposes credentials)
+  app.get("/api/email-status", (_req, res) => {
+    const smtp = getSmtpConfig();
+    res.json({
+      configured: smtp.configured,
+      fromDomain: smtp.configured && smtp.from.includes("@") ? smtp.from.split("@")[1] : null,
+    });
+  });
+
+  // Send Employee Confirmation & 2-Year Agreement Letter via Server SMTP
+  app.post("/api/send-employee-confirmation", emailRateLimiter, async (req, res) => {
+    try {
+      const to = String(req.body?.to || "").trim();
+      const subject = String(req.body?.subject || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200);
+      const bodyText = String(req.body?.bodyText || "").trim().slice(0, 20000);
+      const employeeName = String(req.body?.employeeName || "Employee").replace(/[\r\n]+/g, " ").trim().slice(0, 120);
+      const instituteName = String(req.body?.instituteName || "AGARAM DHINES ONLINE ACADEMY").replace(/[\r\n]+/g, " ").trim().slice(0, 150);
+      const isDemo = Boolean(req.body?.isDemo);
+
+      if (!isValidSingleEmail(to)) {
+        return res.status(400).json({
+          sent: false,
+          error: "சரியான மின்னஞ்சல் முகவரியை (Email Address) உள்ளிடவும்.",
+        });
+      }
+      if (!subject || !bodyText) {
+        return res.status(400).json({
+          sent: false,
+          error: "கடிதத் தலைப்பு மற்றும் உள்ளடக்கம் அவசியம். (Subject & body are required.)",
+        });
+      }
+
+      const smtp = getSmtpConfig();
+      if (!smtp.configured) {
+        return res.status(503).json({
+          sent: false,
+          configured: false,
+          error:
+            "சர்வரில் SMTP மின்னஞ்சல் அமைப்பு (SMTP_HOST, SMTP_USER, SMTP_PASS) இன்னும் இணைக்கப்படவில்லை. கீழே உள்ள 'Open Email App' அல்லது 'PDF Download' மூலம் உடனடியாக அனுப்பலாம்.",
+        });
+      }
+
+      const transporter = nodemailer.createTransport({
+        host: smtp.host,
+        port: smtp.port,
+        secure: smtp.secure,
+        auth: {
+          user: smtp.user,
+          pass: smtp.pass,
+        },
+      });
+
+      const escapedInstitute = escapeHtmlAttr(instituteName);
+      const escapedEmployee = escapeHtmlAttr(employeeName);
+      const escapedBodyHtml = escapeHtmlAttr(bodyText).replace(/\n/g, "<br/>");
+      const demoBanner = isDemo
+        ? `<div style="background:#fef3c7;border:1px solid #f59e0b;color:#92400e;padding:10px 14px;border-radius:8px;font-size:12px;font-weight:bold;margin-bottom:16px;">DEMO / மாதிரி ஒப்பந்தக் கடிதம் — இது சோதனைக்காக அனுப்பப்பட்ட மாதிரிப் பிரதி மட்டுமே.</div>`
+        : "";
+
+      const html = `<!doctype html>
+<html>
+  <body style="margin:0;padding:24px;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
+    <div style="max-width:680px;margin:0 auto;background:#ffffff;border:1px solid #cbd5e1;border-radius:14px;overflow:hidden;">
+      <div style="background:linear-gradient(135deg,#1e3a8a,#312e81);color:#ffffff;padding:24px 28px;">
+        <div style="font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#fde68a;font-weight:bold;">Official Joining Confirmation &amp; Agreement</div>
+        <h1 style="margin:6px 0 0;font-size:22px;">${escapedInstitute}</h1>
+      </div>
+      <div style="padding:28px;">
+        ${demoBanner}
+        <p style="font-size:13px;color:#475569;margin-top:0;">To: <strong>${escapedEmployee}</strong></p>
+        <div style="font-size:14px;line-height:1.75;color:#1e293b;white-space:normal;">${escapedBodyHtml}</div>
+      </div>
+      <div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 28px;font-size:11px;color:#64748b;text-align:center;">
+        ${escapedInstitute} • Official Staff Communication
+      </div>
+    </div>
+  </body>
+</html>`;
+
+      const info = await transporter.sendMail({
+        from: `"${instituteName.replace(/"/g, "'")}" <${smtp.from}>`,
+        to,
+        subject,
+        text: bodyText,
+        html,
+      });
+
+      return res.json({
+        sent: true,
+        configured: true,
+        messageId: info.messageId,
+        sentAt: new Date().toISOString(),
+        to,
+      });
+    } catch (err: any) {
+      console.error("Failed to send employee confirmation email:", err?.message || err);
+      return res.status(502).json({
+        sent: false,
+        configured: true,
+        error: "மின்னஞ்சல் அனுப்புவதில் தொழில்நுட்பப் பிழை ஏற்பட்டது. SMTP அமைப்புகளைச் சரிபார்க்கவும்.",
+      });
+    }
   });
 
   // Dedicated Grounded Tamil Asan Endpoint:

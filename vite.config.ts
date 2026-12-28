@@ -117,6 +117,8 @@ export default defineConfig(({mode}) => {
       })
     ],
     build: {
+      reportCompressedSize: false,
+      sourcemap: false,
       rollupOptions: {
         output: {
           manualChunks(id) {

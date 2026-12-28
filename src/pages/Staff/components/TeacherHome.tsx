@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from "react";
 import { 
-  Video, 
   BookOpen, 
   Calendar, 
   UserCheck, 
@@ -13,19 +12,24 @@ import {
   Users, 
   Sparkles,
   ChevronRight,
-  Download
+  Download,
+  Youtube,
+  FileText,
+  GraduationCap
 } from "lucide-react";
 import { 
-  getZoomLinks, 
-  formatZoomLinkRemaining,
   getTimeTable, 
   getHomework, 
   getAttendance, 
   getStaffAttendance, 
   saveStaffAttendance,
-  getStudents
+  getStudents,
+  getYoutubeLinks,
+  getCourseMaterials,
+  isGradeMatching,
+  areSubjectsMatching
 } from "../../../lib/db";
-import CountdownTimer from "../../../components/CountdownTimer";
+import { computeTeacherStudentStats } from "../../../lib/teacherAssignments";
 
 interface TeacherHomeProps {
   staff: any;
@@ -39,11 +43,13 @@ export default function TeacherHome({ staff, adminSettings, onNavigateTab }: Tea
   const todayStr = new Date().toISOString().slice(0, 10);
   const todayDayName = new Date().toLocaleDateString('en-US', { weekday: 'long' });
 
-  const [zoomLinks, setZoomLinks] = useState<any[]>([]);
   const [timetable, setTimetable] = useState<any[]>([]);
   const [homeworkList, setHomeworkList] = useState<any[]>([]);
   const [staffAttendance, setStaffAttendance] = useState<any[]>([]);
   const [students, setStudents] = useState<any[]>([]);
+  const [youtubeLinks, setYoutubeLinks] = useState<any[]>([]);
+  const [courseMaterials, setCourseMaterials] = useState<any[]>([]);
+  const [selectedClassKey, setSelectedClassKey] = useState<string | null>(null);
 
   useEffect(() => {
     loadTeacherData();
@@ -57,23 +63,51 @@ export default function TeacherHome({ staff, adminSettings, onNavigateTab }: Tea
 
   const loadTeacherData = async () => {
     try {
-      const [allZoom, allTt, allHw, allAtt, allStd] = await Promise.all([
-        getZoomLinks(),
+      const [allTt, allHw, allAtt, allStd, allYt, allMats] = await Promise.all([
         getTimeTable(),
         getHomework(),
         getStaffAttendance(),
-        getStudents()
+        getStudents(),
+        getYoutubeLinks(),
+        getCourseMaterials()
       ]);
 
-      setZoomLinks((allZoom || []).filter(z => z.staffId === staff.id || z.staffName === staff.name));
       setTimetable((allTt || []).filter(t => t.staffId === staff.id || t.staffName === staff.name || t.day === todayDayName));
       setHomeworkList((allHw || []).filter(h => h.staffId === staff.id || h.staffName === staff.name));
       setStaffAttendance((allAtt || []).filter((a: any) => a.staffId === staff.id || a.staffName === staff.name));
       setStudents(allStd || []);
+      setYoutubeLinks(allYt || []);
+      setCourseMaterials(allMats || []);
     } catch (err) {
       console.warn("Failed to load teacher data:", err);
     }
   };
+
+  const teacherStats = React.useMemo(
+    () => computeTeacherStudentStats(staff, students),
+    [staff, students]
+  );
+
+  const myYoutubeCount = React.useMemo(() => {
+    if (teacherStats.assignments.length === 0) return 0;
+    return youtubeLinks.filter((y) => {
+      if (!y || y.isPublic) return false;
+      const ySubs = Array.isArray(y.subjects) && y.subjects.length > 0 ? y.subjects : y.subject ? [y.subject] : [];
+      return teacherStats.assignments.some(
+        (a) => isGradeMatching(y.grade, a.grade) && ySubs.some((s: string) => areSubjectsMatching(a.subject, String(s)))
+      );
+    }).length;
+  }, [youtubeLinks, teacherStats.assignments]);
+
+  const myPdfCount = React.useMemo(() => {
+    if (teacherStats.assignments.length === 0) return 0;
+    return courseMaterials.filter((m) => {
+      if (!m) return false;
+      return teacherStats.assignments.some(
+        (a) => isGradeMatching(m.grade, a.grade) && areSubjectsMatching(a.subject, String(m.subject || ""))
+      );
+    }).length;
+  }, [courseMaterials, teacherStats.assignments]);
 
   // Salary & Attendance
   const baseSalary = Number(staff.salary) || 0;
@@ -108,12 +142,6 @@ export default function TeacherHome({ staff, adminSettings, onNavigateTab }: Tea
     }
   };
 
-  // Upcoming Zoom classes
-  const upcomingZoomClasses = zoomLinks
-    .filter(z => z.datetime)
-    .sort((a, b) => new Date(a.datetime).getTime() - new Date(b.datetime).getTime())
-    .slice(0, 5);
-
   // Today's Timetable classes
   const todayClasses = timetable.filter(t => t.day === todayDayName);
 
@@ -131,8 +159,20 @@ export default function TeacherHome({ staff, adminSettings, onNavigateTab }: Tea
               வணக்கம், {staff.name}!
             </h1>
             <p className="text-blue-200 text-sm max-w-xl">
-              Manage your live Zoom classes, timetable, student attendance, homework evaluations, and check your salary details.
+              உங்களுக்கு ஒதுக்கப்பட்ட பாடங்கள், தரவாரியான மாணவர் எண்ணிக்கை, YouTube / PDF பாடங்கள், வீட்டுப்பாடம் மற்றும் சம்பள விபரங்களைப் பார்வையிடுங்கள்.
             </p>
+            {teacherStats.assignedSubjects.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {teacherStats.assignedSubjects.map((sub) => (
+                  <span
+                    key={sub}
+                    className="px-2.5 py-0.5 rounded-lg bg-white/15 border border-white/25 text-white text-xs font-bold"
+                  >
+                    {sub}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -149,11 +189,11 @@ export default function TeacherHome({ staff, adminSettings, onNavigateTab }: Tea
             </button>
 
             <button
-              onClick={() => onNavigateTab("zoom")}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold text-xs shadow-md transition-all"
+              onClick={() => onNavigateTab("elearning")}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-2xl font-bold text-xs shadow-md transition-all"
             >
-              <Plus size={16} />
-              <span>Create Zoom Class</span>
+              <Youtube size={16} />
+              <span>E-Learning (YouTube &amp; PDF)</span>
             </button>
           </div>
         </div>
@@ -185,26 +225,29 @@ export default function TeacherHome({ staff, adminSettings, onNavigateTab }: Tea
           </div>
         </div>
 
-        {/* Metric 2: Live Zoom Classes */}
+        {/* Metric 2: Total My Students */}
         <div 
-          onClick={() => onNavigateTab("zoom")}
+          onClick={() => {
+            const el = document.getElementById("teacher-my-classes-section");
+            if (el) el.scrollIntoView({ behavior: "smooth" });
+          }}
           className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs hover:shadow-md transition-all cursor-pointer group"
         >
           <div className="flex items-center justify-between">
-            <div className="w-12 h-12 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100 group-hover:scale-105 transition-transform">
-              <Video size={22} />
+            <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100 group-hover:scale-105 transition-transform">
+              <Users size={22} />
             </div>
-            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
-              Zoom
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-100">
+              {teacherStats.assignments.length} வகுப்பு
             </span>
           </div>
           <div className="mt-4">
-            <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Scheduled Links</p>
-            <p className="text-2xl font-black text-gray-900 mt-0.5">
-              {zoomLinks.length} <span className="text-xs font-bold text-gray-500">Links</span>
+            <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">எனது மாணவர்கள் (Total)</p>
+            <p className="text-2xl font-black text-emerald-700 mt-0.5">
+              {teacherStats.totalUniqueStudents} <span className="text-xs font-bold text-gray-500">மாணவர்கள்</span>
             </p>
-            <p className="text-xs text-indigo-600 font-semibold mt-1 flex items-center gap-1">
-              Manage zoom sessions <ChevronRight size={14} />
+            <p className="text-xs text-emerald-700 font-semibold mt-1 flex items-center gap-1">
+              தரவாரியாகப் பார்க்க <ChevronRight size={14} />
             </p>
           </div>
         </div>
@@ -233,95 +276,180 @@ export default function TeacherHome({ staff, adminSettings, onNavigateTab }: Tea
           </div>
         </div>
 
-        {/* Metric 4: Monthly Salary */}
+        {/* Metric 4: E-Learning Content */}
         <div 
-          onClick={() => onNavigateTab("salary")}
+          onClick={() => onNavigateTab("elearning")}
           className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs hover:shadow-md transition-all cursor-pointer group"
         >
           <div className="flex items-center justify-between">
-            <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100 group-hover:scale-105 transition-transform">
-              <DollarSign size={22} />
+            <div className="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center border border-rose-100 group-hover:scale-105 transition-transform">
+              <Youtube size={22} />
             </div>
-            <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${
-              isPaidThisMonth ? "bg-emerald-100 text-emerald-800 border-emerald-200" : "bg-amber-100 text-amber-800 border-amber-200"
-            }`}>
-              {isPaidThisMonth ? "Paid ✓" : "Pending"}
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-100">
+              E-Learning
             </span>
           </div>
           <div className="mt-4">
-            <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Monthly Salary</p>
-            <p className="text-2xl font-black text-emerald-600 mt-0.5">
-              Rs. {baseSalary.toLocaleString()}
+            <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">YouTube &amp; PDF</p>
+            <p className="text-2xl font-black text-gray-900 mt-0.5">
+              {myYoutubeCount} <span className="text-xs font-bold text-gray-500">Video</span> • {myPdfCount} <span className="text-xs font-bold text-gray-500">PDF</span>
             </p>
-            <p className="text-xs text-emerald-700 font-semibold mt-1 flex items-center gap-1">
-              View salary slip <ChevronRight size={14} />
+            <p className="text-xs text-rose-700 font-semibold mt-1 flex items-center gap-1">
+              Manage YouTube &amp; PDF <ChevronRight size={14} />
             </p>
           </div>
         </div>
       </div>
 
-      {/* 3. Main Action Hub: Upcoming Zoom Classes & Today's Schedule */}
+      {/* 2.5 My Assigned Subjects & Grade-wise Student Counts */}
+      <div
+        id="teacher-my-classes-section"
+        className="bg-white rounded-3xl border border-gray-200 p-6 shadow-xs space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-4">
+          <div>
+            <h2 className="text-lg font-black text-gray-900 flex items-center gap-2">
+              <GraduationCap size={20} className="text-emerald-600" />
+              எனது பாடங்கள் &amp; தரவாரியான மாணவர் எண்ணிக்கை
+            </h2>
+            <p className="text-xs text-gray-500">
+              உங்களுக்கு ஒதுக்கப்பட்ட ஒவ்வொரு தரம் மற்றும் பாடத்தில் உள்ள மாணவர்களின் துல்லியமான எண்ணிக்கை
+            </p>
+          </div>
+          <span className="px-3 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-black self-start sm:self-auto">
+            மொத்த தனிப்பட்ட மாணவர்கள்: {teacherStats.totalUniqueStudents}
+          </span>
+        </div>
+
+        {teacherStats.byAssignment.length === 0 ? (
+          <div className="py-8 text-center text-gray-500 bg-gray-50 rounded-2xl border border-dashed border-gray-200 text-sm">
+            இன்னும் உங்களுக்கு எந்த பாடமும் தரமும் ஒதுக்கப்படவில்லை. நிர்வாகியை (Admin) தொடர்பு கொள்ளவும்.
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {teacherStats.byAssignment.map((cls) => {
+                const key = `${cls.grade}||${cls.subject}`;
+                const isSelected = selectedClassKey === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setSelectedClassKey(isSelected ? null : key)}
+                    className={`p-4 rounded-2xl border text-left transition-all ${
+                      isSelected
+                        ? "bg-emerald-50 border-emerald-500 shadow-sm"
+                        : "bg-gray-50/70 border-gray-200 hover:border-emerald-300"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black text-blue-700 bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-100">
+                        {cls.grade}
+                      </span>
+                      <span className="text-lg font-black text-emerald-700">{cls.count}</span>
+                    </div>
+                    <p className="font-bold text-sm text-gray-900 mt-2 truncate">{cls.subject}</p>
+                    <p className="text-[11px] text-gray-500 mt-0.5">
+                      {cls.count} மாணவர்கள் பதிவு செய்துள்ளனர்
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {selectedClassKey && (() => {
+              const active = teacherStats.byAssignment.find(
+                (a) => `${a.grade}||${a.subject}` === selectedClassKey
+              );
+              if (!active) return null;
+              return (
+                <div className="mt-2 border border-emerald-200 rounded-2xl overflow-hidden">
+                  <div className="bg-emerald-50 px-4 py-2.5 flex items-center justify-between">
+                    <p className="text-xs font-black text-emerald-900">
+                      {active.grade} • {active.subject} — மாணவர் பட்டியல் ({active.count})
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedClassKey(null)}
+                      className="text-xs font-bold text-emerald-700 hover:underline"
+                    >
+                      மூடு ✕
+                    </button>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full divide-y divide-gray-100 text-xs">
+                      <thead className="bg-gray-50">
+                        <tr>
+                          <th className="px-4 py-2.5 text-left font-bold text-gray-500">#</th>
+                          <th className="px-4 py-2.5 text-left font-bold text-gray-500">பெயர் (Name)</th>
+                          <th className="px-4 py-2.5 text-left font-bold text-gray-500">Roll No</th>
+                          <th className="px-4 py-2.5 text-left font-bold text-gray-500">Grade</th>
+                        </tr>
+                      </thead>
+                      <tbody className="bg-white divide-y divide-gray-100">
+                        {active.students.length === 0 ? (
+                          <tr>
+                            <td colSpan={4} className="px-4 py-6 text-center text-gray-500">
+                              இன்னும் மாணவர்கள் இல்லை.
+                            </td>
+                          </tr>
+                        ) : (
+                          active.students.map((stu: any, i: number) => (
+                            <tr key={stu.id || i} className="hover:bg-gray-50">
+                              <td className="px-4 py-2 text-gray-400">{i + 1}</td>
+                              <td className="px-4 py-2 font-bold text-gray-900">{stu.name || "Student"}</td>
+                              <td className="px-4 py-2 font-mono text-gray-600">{stu.rollNo || stu.studentCode || "-"}</td>
+                              <td className="px-4 py-2 text-blue-700 font-semibold">{stu.grade || "-"}</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
+          </>
+        )}
+      </div>
+
+      {/* 3. Main Action Hub: E-Learning & Today's Schedule */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Left Column: Upcoming Zoom Live Classes */}
+        {/* Left Column: E-Learning Quick Access */}
         <div className="bg-white rounded-3xl border border-gray-200 p-6 shadow-xs space-y-4">
           <div className="flex items-center justify-between border-b border-gray-100 pb-4">
             <div>
               <h2 className="text-lg font-black text-gray-900 flex items-center gap-2">
-                <Video size={20} className="text-blue-600" />
-                Upcoming Live Zoom Classes
+                <Youtube size={20} className="text-red-600" />
+                E-Learning (YouTube &amp; PDF)
               </h2>
-              <p className="text-xs text-gray-500">Live online class schedule for your assigned subjects</p>
+              <p className="text-xs text-gray-500">உங்கள் வகுப்புகளுக்கான வீடியோ &amp; PDF குறிப்புகளைச் சேர்க்கவும்</p>
             </div>
             <button
-              onClick={() => onNavigateTab("zoom")}
-              className="text-xs font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1"
+              onClick={() => onNavigateTab("elearning")}
+              className="text-xs font-bold text-red-600 hover:text-red-700 flex items-center gap-1"
             >
-              Add New <Plus size={14} />
+              திறக்க <ChevronRight size={14} />
             </button>
           </div>
 
-          <div className="space-y-3">
-            {upcomingZoomClasses.length > 0 ? (
-              upcomingZoomClasses.map((z) => (
-                <div key={z.id} className="p-4 rounded-2xl bg-gray-50 border border-gray-200/80 hover:border-blue-300 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <h3 className="font-bold text-sm text-gray-900">{z.title}</h3>
-                    <p className="text-xs text-gray-600 mt-0.5">
-                      <span className="font-bold text-blue-700">{z.grade}</span> • {z.subject}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2 mt-2">
-                      <span className="text-[11px] text-gray-500 font-medium">
-                        {new Date(z.datetime).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
-                      </span>
-                      <CountdownTimer targetDate={z.datetime} />
-                      <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                        1.5h ஆட்டோ டெலீட்: இன்னும் {formatZoomLinkRemaining(z)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <a
-                    href={z.link}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors shrink-0"
-                  >
-                    <Video size={14} /> Start / Join Class
-                  </a>
-                </div>
-              ))
-            ) : (
-              <div className="py-8 text-center text-gray-400 bg-gray-50/50 rounded-2xl border border-dashed border-gray-200">
-                <Video size={28} className="mx-auto text-gray-300 mb-2" />
-                <p className="text-sm font-semibold">No Zoom links added yet.</p>
-                <button
-                  onClick={() => onNavigateTab("zoom")}
-                  className="text-xs text-blue-600 font-bold hover:underline mt-1 inline-block"
-                >
-                  Click here to create a Zoom link
-                </button>
-              </div>
-            )}
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              onClick={() => onNavigateTab("elearning")}
+              className="p-4 rounded-2xl bg-red-50 border border-red-100 hover:border-red-300 text-left transition-all"
+            >
+              <Youtube size={22} className="text-red-600 mb-2" />
+              <p className="text-xl font-black text-gray-900">{myYoutubeCount}</p>
+              <p className="text-xs font-bold text-red-700">YouTube வீடியோக்கள்</p>
+            </button>
+            <button
+              onClick={() => onNavigateTab("elearning")}
+              className="p-4 rounded-2xl bg-indigo-50 border border-indigo-100 hover:border-indigo-300 text-left transition-all"
+            >
+              <FileText size={22} className="text-indigo-600 mb-2" />
+              <p className="text-xl font-black text-gray-900">{myPdfCount}</p>
+              <p className="text-xs font-bold text-indigo-700">PDF பாடக்குறிப்புகள்</p>
+            </button>
           </div>
         </div>
 

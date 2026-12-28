@@ -1,20 +1,25 @@
 import React, { useState, useEffect } from "react";
-import { getStaffs, saveStaffs, deleteStaff, getEmployeeTasks, saveEmployeeTasks, EmployeeTask } from "../../lib/db";
-import { Plus, Edit, Trash2, Search, Eye, Download, QrCode, Briefcase, CheckCircle2, Clock, Calendar, ExternalLink } from "lucide-react";
+import { getStaffs, saveStaffs, deleteStaff, getEmployeeTasks, saveEmployeeTasks, EmployeeTask, getStudents } from "../../lib/db";
+import { isTeacherRole, computeTeacherStudentStats, TeacherStudentStats } from "../../lib/teacherAssignments";
+import { Plus, Edit, Trash2, Search, Eye, Download, QrCode, Briefcase, CheckCircle2, Clock, Calendar, ExternalLink, Users, BookOpen, GraduationCap, Mail } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
 import { toPng } from "html-to-image";
 import jsPDF from "jspdf";
+import EmployeeConfirmationModal from "../../components/EmployeeConfirmationModal";
 
 export default function Staffs() {
   const navigate = useNavigate();
   const [staffs, setStaffs] = useState<any[]>([]);
+  const [students, setStudents] = useState<any[]>([]);
   const [tasks, setTasks] = useState<EmployeeTask[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRoleFilter, setSelectedRoleFilter] = useState("All");
   
   const [showQrModal, setShowQrModal] = useState<{show: boolean, staff: any | null}>({show: false, staff: null});
   const [showTaskModal, setShowTaskModal] = useState<{show: boolean, staff: any | null}>({show: false, staff: null});
+  const [showStudentsModal, setShowStudentsModal] = useState<{show: boolean, staff: any | null, stats: TeacherStudentStats | null, selectedKey: string}>({show: false, staff: null, stats: null, selectedKey: 'ALL'});
+  const [showConfirmModal, setShowConfirmModal] = useState<{show: boolean, staff: any | null}>({show: false, staff: null});
   
   const [newTaskForm, setNewTaskForm] = useState({
     title: "",
@@ -32,7 +37,7 @@ export default function Staffs() {
     loadData();
 
     const handleDbUpdate = (e: any) => {
-      if (e.detail?.key === 'staffs' || e.detail?.key === 'employeeTasks') {
+      if (e.detail?.key === 'staffs' || e.detail?.key === 'employeeTasks' || e.detail?.key === 'students') {
         loadData();
       }
     };
@@ -42,10 +47,14 @@ export default function Staffs() {
   }, []);
 
   const loadData = async () => {
-    const staffData = await getStaffs();
+    const [staffData, taskData, studentData] = await Promise.all([
+      getStaffs(),
+      getEmployeeTasks(),
+      getStudents(),
+    ]);
     setStaffs(staffData || []);
-    const taskData = await getEmployeeTasks();
     setTasks(taskData || []);
+    setStudents(studentData || []);
   };
 
   const handleEdit = (staff: any) => {
@@ -209,6 +218,8 @@ export default function Staffs() {
         ) : (
           filteredStaffs.map(staff => {
             const isDesign = staff.role === "Design Worker" || String(staff.role).toLowerCase().includes("design") || String(staff.role).toLowerCase().includes("typist");
+            const isTeacher = isTeacherRole(staff.role) || (!isDesign && staff.role !== "Management" && staff.role !== "Admin" && staff.role !== "Technical Staff");
+            const teacherStats = isTeacher ? computeTeacherStudentStats(staff, students) : null;
             const staffTasks = tasks.filter(t => t.staffId === staff.id || t.staffName === staff.name);
             const completedCount = staffTasks.filter(t => t.status === "Completed").length;
 
@@ -217,6 +228,11 @@ export default function Staffs() {
                 {isDesign && (
                   <span className="absolute top-3 right-3 px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 text-[10px] font-black tracking-wide border border-purple-200">
                     DESIGN / TYPING
+                  </span>
+                )}
+                {isTeacher && teacherStats && teacherStats.assignments.length > 0 && (
+                  <span className="absolute top-3 right-3 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-black tracking-wide border border-emerald-200 flex items-center gap-1">
+                    <Users size={11} /> {teacherStats.totalUniqueStudents}
                   </span>
                 )}
 
@@ -235,11 +251,44 @@ export default function Staffs() {
                   <p className="text-[11px] text-gray-500 mt-1 line-clamp-1 italic">{staff.specialization}</p>
                 )}
 
-                <div className="w-full my-3 pt-3 border-t border-gray-100 text-xs text-gray-600 space-y-1 text-left bg-gray-50/70 p-2.5 rounded-xl">
+                <div className="w-full my-3 pt-3 border-t border-gray-100 text-xs text-gray-600 space-y-1.5 text-left bg-gray-50/70 p-2.5 rounded-xl">
                   <div className="flex justify-between">
                     <span className="text-gray-400">Salary:</span>
                     <span className="font-bold text-gray-800">Rs. {staff.salary || "0"}</span>
                   </div>
+                  {staff.email && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-gray-400 shrink-0">Email:</span>
+                      <span className="font-medium text-blue-700 truncate" title={staff.email}>{staff.email}</span>
+                    </div>
+                  )}
+                  {isTeacher && teacherStats && (
+                    <>
+                      <div className="flex justify-between">
+                        <span className="text-gray-400">மாணவர்கள் (Total):</span>
+                        <span className="font-black text-emerald-700">{teacherStats.totalUniqueStudents}</span>
+                      </div>
+                      {teacherStats.byAssignment.length > 0 ? (
+                        <div className="pt-1.5 border-t border-gray-200/70 space-y-1 max-h-24 overflow-y-auto">
+                          {teacherStats.byAssignment.map((a) => (
+                            <div
+                              key={`${a.grade}||${a.subject}`}
+                              className="flex items-center justify-between text-[11px] bg-white px-2 py-1 rounded-lg border border-gray-100"
+                            >
+                              <span className="truncate font-semibold text-gray-700 mr-2">
+                                {a.grade} • {a.subject}
+                              </span>
+                              <span className="font-black text-blue-700 shrink-0">{a.count}</span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-amber-700 bg-amber-50 px-2 py-1 rounded-lg border border-amber-100">
+                          பாடம்/தரம் ஒதுக்கப்படவில்லை (Edit செய்து சேர்க்கவும்)
+                        </p>
+                      )}
+                    </>
+                  )}
                   {isDesign && (
                     <div className="flex justify-between">
                       <span className="text-gray-400">Completed Works:</span>
@@ -247,6 +296,15 @@ export default function Staffs() {
                     </div>
                   )}
                 </div>
+
+                {isTeacher && teacherStats && teacherStats.assignments.length > 0 && (
+                  <button
+                    onClick={() => setShowStudentsModal({ show: true, staff, stats: teacherStats, selectedKey: 'ALL' })}
+                    className="w-full mb-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors border border-emerald-200/70"
+                  >
+                    <Users size={14} /> மாணவர் விபரம் ({teacherStats.totalUniqueStudents})
+                  </button>
+                )}
 
                 {isDesign && (
                   <button
@@ -257,6 +315,13 @@ export default function Staffs() {
                   </button>
                 )}
                 
+                <button
+                  onClick={() => setShowConfirmModal({ show: true, staff })}
+                  className="w-full mb-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors border border-indigo-200/70"
+                >
+                  <Mail size={14} /> Confirmation &amp; Agreement
+                </button>
+
                 <div className="flex justify-center gap-2 mt-auto w-full pt-2 border-t border-gray-100">
                   <button 
                     onClick={() => handleEdit(staff)}
@@ -453,6 +518,117 @@ export default function Staffs() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Teacher Student Breakdown Modal */}
+      {showStudentsModal.show && showStudentsModal.staff && showStudentsModal.stats && (() => {
+        const { staff: tStaff, stats: tStats, selectedKey } = showStudentsModal;
+        const activeList =
+          selectedKey === 'ALL'
+            ? tStats.uniqueStudents
+            : (tStats.byAssignment.find((a) => `${a.grade}||${a.subject}` === selectedKey)?.students || []);
+
+        return (
+          <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full p-6 max-h-[90vh] overflow-y-auto space-y-5">
+              <div className="flex items-start justify-between pb-3 border-b border-gray-100">
+                <div>
+                  <h3 className="text-lg font-black text-gray-900 flex items-center gap-2">
+                    <GraduationCap size={20} className="text-emerald-600" />
+                    {tStaff.name} — மாணவர் எண்ணிக்கை விபரம்
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    மொத்த தனிப்பட்ட மாணவர்கள்: <strong className="text-emerald-700">{tStats.totalUniqueStudents}</strong> • வகுப்புகள்: {tStats.assignments.length}
+                  </p>
+                </div>
+                <button
+                  onClick={() => setShowStudentsModal({ show: false, staff: null, stats: null, selectedKey: 'ALL' })}
+                  className="text-gray-400 hover:text-gray-600 text-xl font-bold"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Filter Chips by Grade + Subject */}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={() => setShowStudentsModal((prev) => ({ ...prev, selectedKey: 'ALL' }))}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                    selectedKey === 'ALL'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                  }`}
+                >
+                  அனைத்தும் ({tStats.totalUniqueStudents})
+                </button>
+                {tStats.byAssignment.map((a) => {
+                  const key = `${a.grade}||${a.subject}`;
+                  return (
+                    <button
+                      key={key}
+                      onClick={() => setShowStudentsModal((prev) => ({ ...prev, selectedKey: key }))}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                        selectedKey === key
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-white text-gray-700 border-gray-200 hover:border-blue-300'
+                      }`}
+                    >
+                      {a.grade} • {a.subject} ({a.count})
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Student Table */}
+              <div className="border border-gray-200 rounded-xl overflow-hidden">
+                <table className="min-w-full divide-y divide-gray-200 text-xs">
+                  <thead className="bg-gray-50">
+                    <tr>
+                      <th className="px-4 py-3 text-left font-bold text-gray-500 uppercase">#</th>
+                      <th className="px-4 py-3 text-left font-bold text-gray-500 uppercase">Student Name</th>
+                      <th className="px-4 py-3 text-left font-bold text-gray-500 uppercase">Roll No</th>
+                      <th className="px-4 py-3 text-left font-bold text-gray-500 uppercase">Grade</th>
+                      <th className="px-4 py-3 text-left font-bold text-gray-500 uppercase">Phone</th>
+                    </tr>
+                  </thead>
+                  <tbody className="bg-white divide-y divide-gray-100">
+                    {activeList.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-8 text-center text-gray-500">
+                          இந்தப் பாடத்திற்கும் தரத்திற்கும் இன்னும் மாணவர்கள் சேர்க்கப்படவில்லை.
+                        </td>
+                      </tr>
+                    ) : (
+                      activeList.map((stu: any, idx: number) => (
+                        <tr key={stu.id || idx} className="hover:bg-gray-50">
+                          <td className="px-4 py-2.5 text-gray-400 font-semibold">{idx + 1}</td>
+                          <td className="px-4 py-2.5 font-bold text-gray-900">{stu.name || 'Student'}</td>
+                          <td className="px-4 py-2.5 text-gray-600 font-mono">{stu.rollNo || stu.studentCode || '-'}</td>
+                          <td className="px-4 py-2.5 text-blue-700 font-semibold">{stu.grade || '-'}</td>
+                          <td className="px-4 py-2.5 text-gray-600">{stu.phone || '-'}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Employee Confirmation & 2-Year Agreement Letter Modal */}
+      {showConfirmModal.show && showConfirmModal.staff && (
+        <EmployeeConfirmationModal
+          staff={showConfirmModal.staff}
+          onClose={() => setShowConfirmModal({ show: false, staff: null })}
+          onStaffUpdated={(updatedStaff) => {
+            setStaffs((prev) =>
+              prev.map((s) => (String(s.id) === String(updatedStaff.id) ? updatedStaff : s))
+            );
+            setShowConfirmModal({ show: true, staff: updatedStaff });
+          }}
+        />
       )}
     </div>
   );

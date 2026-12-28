@@ -81354,11 +81354,176 @@ function stripGameAnswerKeysForStudent(game, sessionSeed = "live") {
   return clone2;
 }
 
+// src/server/security.ts
+var DEFAULT_ALLOWED_ORIGINS = /* @__PURE__ */ new Set([
+  "https://app-agaramdhines-lk.vercel.app",
+  "https://agaramdhines.lk",
+  "https://www.agaramdhines.lk"
+]);
+var normalizeOrigin = (value) => value.trim().replace(/\/+$/, "").toLowerCase();
+var getAllowedOriginsSet = () => {
+  const allowed = /* @__PURE__ */ new Set();
+  for (const origin of DEFAULT_ALLOWED_ORIGINS) {
+    allowed.add(normalizeOrigin(origin));
+  }
+  if (process.env.APP_URL) {
+    allowed.add(normalizeOrigin(process.env.APP_URL));
+  }
+  if (process.env.ALLOWED_ORIGINS) {
+    for (const raw of process.env.ALLOWED_ORIGINS.split(",")) {
+      const cleaned = normalizeOrigin(raw);
+      if (cleaned) allowed.add(cleaned);
+    }
+  }
+  if (process.env.VERCEL_URL) {
+    allowed.add(normalizeOrigin(`https://${process.env.VERCEL_URL}`));
+  }
+  if (process.env.VERCEL_BRANCH_URL) {
+    allowed.add(normalizeOrigin(`https://${process.env.VERCEL_BRANCH_URL}`));
+  }
+  return allowed;
+};
+var isOriginAllowed = (originHeader) => {
+  if (!originHeader) {
+    return true;
+  }
+  let parsed;
+  try {
+    parsed = new URL(originHeader);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return false;
+  }
+  const normalized = normalizeOrigin(parsed.origin);
+  const allowedSet = getAllowedOriginsSet();
+  if (allowedSet.has(normalized)) {
+    return true;
+  }
+  if (parsed.protocol === "https:" && parsed.hostname.endsWith(".run.app")) {
+    return true;
+  }
+  if (parsed.protocol === "https:" && (parsed.hostname === "agaramdhines.lk" || parsed.hostname.endsWith(".agaramdhines.lk"))) {
+    return true;
+  }
+  if (process.env.NODE_ENV !== "production" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")) {
+    return true;
+  }
+  return false;
+};
+var securityHeadersMiddleware = (_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("X-XSS-Protection", "0");
+  res.setHeader("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()");
+  next();
+};
+var strictCorsMiddleware = (req, res, next) => {
+  const origin = req.headers.origin;
+  res.vary("Origin");
+  if (origin) {
+    if (!isOriginAllowed(origin)) {
+      return res.status(403).json({
+        error: "Origin not allowed by CORS policy."
+      });
+    }
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Credentials", "true");
+    res.setHeader(
+      "Access-Control-Allow-Methods",
+      "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+    );
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "Content-Type, Authorization, X-Edu-Admin-Key, X-Requested-With"
+    );
+    res.setHeader("Access-Control-Max-Age", "600");
+  }
+  if (req.method === "OPTIONS") {
+    return res.status(204).end();
+  }
+  return next();
+};
+var getClientIp = (req) => {
+  const xff = req.headers["x-forwarded-for"];
+  if (typeof xff === "string" && xff.trim()) {
+    return xff.split(",")[0].trim().slice(0, 64);
+  }
+  if (Array.isArray(xff) && xff.length > 0) {
+    return String(xff[0]).split(",")[0].trim().slice(0, 64);
+  }
+  return String(req.socket?.remoteAddress || req.ip || "unknown").slice(0, 64);
+};
+var createRateLimiter = (options) => {
+  const buckets = /* @__PURE__ */ new Map();
+  const { keyPrefix, windowMs, maxRequests, message } = options;
+  let requestCounter = 0;
+  const pruneExpired = (now) => {
+    for (const [k, bucket] of buckets.entries()) {
+      if (now >= bucket.resetAt) {
+        buckets.delete(k);
+      }
+    }
+  };
+  return (req, res, next) => {
+    if (req.method === "OPTIONS") {
+      return next();
+    }
+    const now = Date.now();
+    requestCounter += 1;
+    if (requestCounter % 200 === 0 || buckets.size > 5e3) {
+      pruneExpired(now);
+    }
+    const ip = getClientIp(req);
+    const key = `${keyPrefix}:${ip}`;
+    let bucket = buckets.get(key);
+    if (!bucket || now >= bucket.resetAt) {
+      bucket = { count: 0, resetAt: now + windowMs };
+      buckets.set(key, bucket);
+    }
+    bucket.count += 1;
+    const remaining = Math.max(0, maxRequests - bucket.count);
+    const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1e3));
+    res.setHeader("X-RateLimit-Limit", String(maxRequests));
+    res.setHeader("X-RateLimit-Remaining", String(remaining));
+    res.setHeader("X-RateLimit-Reset", String(Math.ceil(bucket.resetAt / 1e3)));
+    if (bucket.count > maxRequests) {
+      res.setHeader("Retry-After", String(retryAfterSec));
+      return res.status(429).json({
+        error: message || "\u0B85\u0BA4\u0BBF\u0B95\u0BAA\u0BCD\u0BAA\u0B9F\u0BBF\u0BAF\u0BBE\u0BA9 \u0B95\u0BCB\u0BB0\u0BBF\u0B95\u0BCD\u0B95\u0BC8\u0B95\u0BB3\u0BCD \u0B85\u0BA9\u0BC1\u0BAA\u0BCD\u0BAA\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BC1\u0BB3\u0BCD\u0BB3\u0BA9. \u0BA4\u0BAF\u0BB5\u0BC1\u0B9A\u0BC6\u0BAF\u0BCD\u0BA4\u0BC1 \u0B9A\u0BBF\u0BB1\u0BBF\u0BA4\u0BC1 \u0BA8\u0BC7\u0BB0\u0BAE\u0BCD \u0B95\u0BB4\u0BBF\u0BA4\u0BCD\u0BA4\u0BC1 \u0BAE\u0BC0\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD \u0BAE\u0BC1\u0BAF\u0BB1\u0BCD\u0B9A\u0BBF\u0B95\u0BCD\u0B95\u0BB5\u0BC1\u0BAE\u0BCD. (Too many requests, please try again later.)",
+        retryAfterSec
+      });
+    }
+    return next();
+  };
+};
+var apiRateLimiter = createRateLimiter({
+  keyPrefix: "api",
+  windowMs: 60 * 1e3,
+  // 1 minute
+  maxRequests: 120
+});
+var aiRateLimiter = createRateLimiter({
+  keyPrefix: "ai",
+  windowMs: 60 * 1e3,
+  // 1 minute
+  maxRequests: 20,
+  message: "AI \u0B9A\u0BC7\u0BB5\u0BC8\u0B95\u0BCD\u0B95\u0BBE\u0BA9 \u0B95\u0BCB\u0BB0\u0BBF\u0B95\u0BCD\u0B95\u0BC8 \u0BB5\u0BB0\u0BAE\u0BCD\u0BAA\u0BC8 \u0B85\u0B9F\u0BC8\u0BA8\u0BCD\u0BA4\u0BC1\u0BB5\u0BBF\u0B9F\u0BCD\u0B9F\u0BC0\u0BB0\u0BCD\u0B95\u0BB3\u0BCD. \u0BA4\u0BAF\u0BB5\u0BC1\u0B9A\u0BC6\u0BAF\u0BCD\u0BA4\u0BC1 \u0B92\u0BB0\u0BC1 \u0BA8\u0BBF\u0BAE\u0BBF\u0B9F\u0BAE\u0BCD \u0B95\u0BB4\u0BBF\u0BA4\u0BCD\u0BA4\u0BC1 \u0BAE\u0BC0\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD \u0BAE\u0BC1\u0BAF\u0BB1\u0BCD\u0B9A\u0BBF\u0B95\u0BCD\u0B95\u0BB5\u0BC1\u0BAE\u0BCD. (AI rate limit exceeded.)"
+});
+var authRateLimiter = createRateLimiter({
+  keyPrefix: "auth",
+  windowMs: 5 * 60 * 1e3,
+  // 5 minutes
+  maxRequests: 20,
+  message: "\u0BAA\u0BB2 \u0B89\u0BB3\u0BCD\u0BA8\u0BC1\u0BB4\u0BC8\u0BB5\u0BC1 \u0BAE\u0BC1\u0BAF\u0BB1\u0BCD\u0B9A\u0BBF\u0B95\u0BB3\u0BCD \u0B95\u0BA3\u0BCD\u0B9F\u0BB1\u0BBF\u0BAF\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA9. \u0BA4\u0BAF\u0BB5\u0BC1\u0B9A\u0BC6\u0BAF\u0BCD\u0BA4\u0BC1 \u0B9A\u0BBF\u0BB2 \u0BA8\u0BBF\u0BAE\u0BBF\u0B9F\u0B99\u0BCD\u0B95\u0BB3\u0BCD \u0B95\u0BB4\u0BBF\u0BA4\u0BCD\u0BA4\u0BC1 \u0BAE\u0BC0\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD \u0BAE\u0BC1\u0BAF\u0BB1\u0BCD\u0B9A\u0BBF\u0B95\u0BCD\u0B95\u0BB5\u0BC1\u0BAE\u0BCD. (Too many login attempts.)"
+});
+
 // src/server/eduGamesRoutes.ts
 var router = import_express.default.Router();
 var FIREBASE_PROJECT_ID = "agaram-dhines-online-academy";
 var FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents`;
-var TOKEN_SECRET = process.env.EDU_GAMES_SECRET || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GEMINI_API_KEY || "agaram-dhines-edu-games-hmac-secret-2026-isolated";
+var TOKEN_SECRET = (process.env.EDU_GAMES_SECRET || "").trim() || (process.env.EDU_GAMES_HMAC_SECRET || "").trim() || (process.env.GEMINI_API_KEY || "").trim() || (process.env.GOOGLE_API_KEY || "").trim() || (process.env.GOOGLE_GEMINI_API_KEY || "").trim() || import_crypto2.default.randomBytes(32).toString("hex");
 var STORE_FILE = process.env.VERCEL ? import_path.default.join("/tmp", "edu-games-store.json") : import_path.default.join(process.cwd(), "tmp", "edu-games-store.json");
 var COLLECTIONS = {
   schools: "eduGamesSchools",
@@ -81606,9 +81771,16 @@ var verifyToken = (token) => {
     return null;
   }
 };
+var safeTimingEqual = (a, b) => {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return import_crypto2.default.timingSafeEqual(bufA, bufB);
+};
 var extractAuth = (req) => {
-  const adminHeader = req.headers["x-edu-admin-key"];
-  if (adminHeader === "AGARAM_MAIN_ADMIN_PORTAL") {
+  const configuredAdminKey = (process.env.EDU_GAMES_ADMIN_KEY || "").trim();
+  const adminHeader = String(req.headers["x-edu-admin-key"] || "").trim();
+  if (configuredAdminKey && adminHeader && safeTimingEqual(adminHeader, configuredAdminKey)) {
     return {
       id: "main_admin",
       role: "admin",
@@ -81667,6 +81839,7 @@ var rankParticipants = (participants) => {
     rank: idx + 1
   }));
 };
+router.use("/auth", authRateLimiter);
 router.post("/auth/register-teacher", async (req, res) => {
   try {
     const { teacherName, schoolName, username, password, confirmPassword } = req.body || {};
@@ -82397,7 +82570,8 @@ var findGameByIdOrCode = async (identifier) => {
 router.get("/games", async (req, res) => {
   try {
     const auth = extractAuth(req);
-    const isPaidStudentReq = req.query.paidStudent === "true" || auth?.accountType === "paid";
+    if (!auth) return res.status(401).json({ error: "Unauthorized" });
+    const isPaidStudentReq = auth.accountType === "paid" || req.query.paidStudent === "true" && (auth.role === "student" || auth.role === "admin");
     const allGames = await listCollection("games");
     if (isPaidStudentReq) {
       const { enrich: enrich2 } = await buildEngagementMaps(auth?.id);
@@ -83827,7 +84001,7 @@ var recordStudentGenerationSuccess = (userId) => {
   recent.push(now);
   studentGenerationBucket.set(userId, recent);
 };
-router.post("/generate-from-material", async (req, res) => {
+router.post("/generate-from-material", aiRateLimiter, async (req, res) => {
   try {
     const auth = extractAuth(req);
     if (!auth || !["admin", "teacher", "student"].includes(auth.role)) {
@@ -84761,6 +84935,10 @@ var eduGamesRoutes_default = router;
 // api/_eduGamesApp.ts
 var app = (0, import_express2.default)();
 app.disable("x-powered-by");
+app.set("trust proxy", 1);
+app.use(securityHeadersMiddleware);
+app.use(strictCorsMiddleware);
+app.use(apiRateLimiter);
 var jsonParser = import_express2.default.json({ limit: "25mb" });
 app.use((req, res, next) => {
   if (Buffer.isBuffer(req.body)) {

@@ -3,7 +3,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { 
   LogOut, 
   Globe, 
-  Video, 
   BookOpen, 
   Calendar, 
   UserCheck, 
@@ -20,15 +19,15 @@ import {
   Sparkles,
   CheckCircle2,
   Clock,
-  Home
+  Home,
+  Youtube
 } from "lucide-react";
 import WhatsAppIcon from "../../components/WhatsAppIcon";
 import { QRCodeSVG } from "qrcode.react";
 import { toPng } from "html-to-image";
 import { jsPDF } from "jspdf";
-import { getAttendance, getZoomLinks, saveZoomLinks, deleteZoomLink, formatZoomLinkRemaining, ZOOM_LINK_TTL_MS, getHomework, saveHomework, getStaffAttendance, saveStaffAttendance, getTimeTable, saveTimeTable, getStudents, getAdminSettings, getStaffs } from "../../lib/db";
+import { getAttendance, getHomework, saveHomework, getStaffAttendance, saveStaffAttendance, getTimeTable, saveTimeTable, getStudents, getAdminSettings, getStaffs } from "../../lib/db";
 import { getUserSession, saveUserSession, clearUserSession } from "../../lib/authSession";
-import CountdownTimer from "../../components/CountdownTimer";
 import PopupAnnouncement from "../../components/PopupAnnouncement";
 import LiveChat from "../../components/LiveChat";
 import { useChatNotifications } from "../../hooks/useChatNotifications";
@@ -36,6 +35,7 @@ import { useHomeworkNotifications } from "../../hooks/useHomeworkNotifications";
 import { useTimetableNotifications } from "../../hooks/useTimetableNotifications";
 import { motion, AnimatePresence } from "motion/react";
 
+import { normalizeAssignedClasses, studentMatchesAnyAssignment } from "../../lib/teacherAssignments";
 import WorkView from "./components/WorkView";
 import EnhancedSalaryView from "./components/EnhancedSalaryView";
 import StaffIdCardView from "./components/StaffIdCardView";
@@ -43,6 +43,7 @@ import StaffCertificateView from "./components/StaffCertificateView";
 import DesignWorkerHome from "./components/DesignWorkerHome";
 import TeacherHome from "./components/TeacherHome";
 import ManagementStaffHome from "./components/ManagementStaffHome";
+import TeacherELearningView from "./components/TeacherELearningView";
 
 export default function StaffDashboard() {
   const location = useLocation();
@@ -104,7 +105,7 @@ export default function StaffDashboard() {
       title: `Upcoming Class (${tr.grade})`,
       message: tr.message,
       date: tr.startTime,
-      type: 'zoom_class' as const,
+      type: 'timetable_class' as const,
       isRead: false
     })),
     ...notifications
@@ -213,8 +214,8 @@ export default function StaffDashboard() {
     { id: "profile", name: "Profile", icon: <User size={20} /> },
   ] : [
     { id: "home", name: "Homepage", icon: <Home size={20} /> },
+    { id: "elearning", name: "E-Learning (YouTube & PDF)", icon: <Youtube size={20} /> },
     { id: "timetable", name: "My Timetable", icon: <Calendar size={20} /> },
-    { id: "zoom", name: "Add Zoom Links", icon: <Video size={20} /> },
     { id: "homework", name: "Assign Homework", icon: <BookOpen size={20} /> },
     { id: "student-attendance", name: "Student Attendance", icon: <UserCheck size={20} /> },
     { id: "my-attendance", name: "My Classes (Attendance)", icon: <Calendar size={20} /> },
@@ -342,7 +343,7 @@ export default function StaffDashboard() {
                             key={notif.id} 
                             className="p-4 border-b border-gray-50 hover:bg-gray-50 transition-colors cursor-pointer" 
                             onClick={() => { 
-                              if (notif.type === 'zoom_class') {
+                              if (notif.type === 'timetable_class') {
                                 setActiveTab('timetable');
                               } else {
                                 setActiveTab('homework'); 
@@ -351,8 +352,8 @@ export default function StaffDashboard() {
                             }}
                           >
                             <div className="flex items-start gap-3">
-                              <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${notif.type === 'zoom_class' ? 'bg-amber-100 text-amber-600' : 'bg-blue-100 text-blue-600'}`}>
-                                {notif.type === 'zoom_class' ? <Calendar size={16} /> : <BookOpen size={16} />}
+                              <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${notif.type === 'timetable_class' ? 'bg-amber-100 text-amber-600' : 'bg-blue-100 text-blue-600'}`}>
+                                {notif.type === 'timetable_class' ? <Calendar size={16} /> : <BookOpen size={16} />}
                               </div>
                               <div>
                                 <h4 className="text-sm font-bold text-gray-800">{notif.title}</h4>
@@ -400,8 +401,8 @@ export default function StaffDashboard() {
             )
           )}
           {activeTab === "work" && <WorkView staff={staff} adminSettings={adminSettings} />}
+          {activeTab === "elearning" && <TeacherELearningView staff={staff} />}
           {activeTab === "timetable" && <TimetableManager staff={staff} />}
-          {activeTab === "zoom" && <ZoomManager staff={staff} />}
           {activeTab === "homework" && <HomeworkManager staff={staff} />}
           {activeTab === "student-attendance" && <StudentAttendanceView staff={staff} />}
           {activeTab === "my-attendance" && <StaffAttendanceView staff={staff} />}
@@ -697,148 +698,6 @@ function WebsiteView() {
   );
 }
 
-function ZoomManager({ staff }: { staff: any }) {
-  const [links, setLinks] = useState<any[]>([]);
-  const [formData, setFormData] = useState({ grade: "", subject: "", title: "", link: "", datetime: "", hostKey: "", meetingId: "", passcode: "" });
-
-  useEffect(() => {
-    const fetchLinks = () => {
-      getZoomLinks().then(data => setLinks(Array.isArray(data) ? data : []));
-    };
-    fetchLinks();
-    const interval = setInterval(fetchLinks, 30000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const nowIso = new Date().toISOString();
-    const scheduledMs = formData.datetime ? new Date(formData.datetime).getTime() : Date.now();
-    const refMs = Math.max(Date.now(), isNaN(scheduledMs) ? Date.now() : scheduledMs);
-    const expiresAt = new Date(refMs + ZOOM_LINK_TTL_MS).toISOString();
-
-    const newLink = { 
-      ...formData, 
-      id: "zoom_" + Date.now().toString(), 
-      staffId: staff.id, 
-      staffName: staff.name,
-      createdAt: nowIso,
-      dateAdded: nowIso,
-      autoDeleteIn90m: true,
-      expiresAt: expiresAt,
-      updatedAt: nowIso
-    };
-    const currentLinks = await getZoomLinks();
-    const updated = [newLink, ...currentLinks.filter(l => l.id !== newLink.id)];
-    await saveZoomLinks(updated);
-    setLinks(updated);
-    setFormData({ grade: "", subject: "", title: "", link: "", datetime: "", hostKey: "", meetingId: "", passcode: "" });
-    
-    // Also log this as a class conducted by the staff
-    const staffAtt = await getStaffAttendance() || [];
-    await saveStaffAttendance([...staffAtt, {
-      id: Date.now().toString(),
-      staffId: staff.id,
-      staffName: staff.name,
-      type: "Zoom Class Added",
-      date: new Date().toISOString(),
-      details: `${formData.title} (${formData.grade} - ${formData.subject})`
-    }]);
-    
-    alert("Zoom வகுப்பு வெற்றிகரமாக சேர்க்கப்பட்டது! (1.5 மணி நேரத்தில் தானாகவே நீக்கப்படும்)");
-  };
-
-  const handleDelete = async (id: string) => {
-    if (window.confirm("இந்த Zoom வகுப்பை நீக்க விரும்புகிறீர்களா? (Delete this Zoom class?)")) {
-      const updated = await deleteZoomLink(id);
-      setLinks(updated);
-    }
-  };
-
-  const handleClassSelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const selected = staff.assignedClasses?.[parseInt(e.target.value)];
-    if (selected) {
-      setFormData({ ...formData, grade: selected.grade, subject: selected.subject });
-    } else {
-      setFormData({ ...formData, grade: "", subject: "" });
-    }
-  };
-
-  return (
-    <div className="space-y-6">
-      <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-bold text-gray-800">Add New Zoom Link (ஈ-லேர்னிங் நேரலை வகுப்பு)</h3>
-          <span className="text-xs bg-amber-100 text-amber-800 font-bold px-2.5 py-1 rounded-full border border-amber-200">
-            ⏳ 1.5h Auto-Delete
-          </span>
-        </div>
-        <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
-          <strong>குறிப்பு:</strong> நீங்கள் சேர்க்கும் இந்த நேரலை Zoom இணைப்பு வகுப்பு ஆரம்பித்த 1.5 மணி நேரத்திற்குள் (90 நிமிடம்) தானாகவே மாணவர் தளத்திலிருந்தும் கணினியிலிருந்தும் நீக்கப்படும்.
-        </div>
-        <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <select 
-            required 
-            onChange={handleClassSelect} 
-            className="border p-2 rounded"
-            defaultValue=""
-          >
-            <option value="" disabled>Select Assigned Class</option>
-            {staff.assignedClasses?.map((cls: any, idx: number) => (
-              <option key={idx} value={idx}>{cls.grade} - {cls.subject}</option>
-            ))}
-            {(!staff.assignedClasses || staff.assignedClasses.length === 0) && (
-              <option value="" disabled>No classes assigned to you.</option>
-            )}
-          </select>
-          <input required placeholder="Topic / Title" value={formData.title} onChange={e => setFormData({...formData, title: e.target.value})} className="border p-2 rounded" />
-          <input required placeholder="Zoom Link" type="url" value={formData.link} onChange={e => setFormData({...formData, link: e.target.value})} className="border p-2 rounded" />
-          <input placeholder="Meeting ID" value={formData.meetingId} onChange={e => setFormData({...formData, meetingId: e.target.value})} className="border p-2 rounded" />
-          <input placeholder="Passcode" value={formData.passcode} onChange={e => setFormData({...formData, passcode: e.target.value})} className="border p-2 rounded" />
-          <input placeholder="Host Key" value={formData.hostKey} onChange={e => setFormData({...formData, hostKey: e.target.value})} className="border p-2 rounded" />
-          <input required type="datetime-local" value={formData.datetime} onChange={e => setFormData({...formData, datetime: e.target.value})} className="border p-2 rounded" />
-          <button type="submit" className="bg-blue-600 text-white p-2 rounded hover:bg-blue-700 font-medium" disabled={!formData.grade}>Add Link</button>
-        </form>
-      </div>
-      
-      <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
-        <h3 className="text-lg font-bold text-gray-800 mb-4">Your Recent Zoom Links (Active within 1.5h)</h3>
-        <div className="space-y-3">
-          {links.filter(l => l.staffId === staff.id).length === 0 && (
-            <p className="text-sm text-gray-500 py-4 text-center">No active Zoom links scheduled in the last 1.5 hours.</p>
-          )}
-          {links.filter(l => l.staffId === staff.id).map(link => (
-            <div key={link.id} className="p-4 border rounded-lg flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-              <div>
-                <p className="font-bold">{link.title} <span className="text-sm text-gray-500 font-normal">({link.grade} - {link.subject})</span></p>
-                <div className="flex flex-wrap items-center gap-2 mt-1 mb-1">
-                  <p className="text-sm text-gray-600">Time: {new Date(link.datetime).toLocaleString()}</p>
-                  <CountdownTimer targetDate={link.datetime} />
-                  <span className="text-xs bg-amber-50 text-amber-800 font-semibold px-2 py-0.5 rounded border border-amber-200">
-                    ஆட்டோ டெலீட்: இன்னும் {formatZoomLinkRemaining(link)}
-                  </span>
-                </div>
-                <p className="text-sm text-gray-600">Host Key: <span className="font-mono bg-gray-100 px-1 rounded">{link.hostKey || 'N/A'}</span></p>
-                {link.meetingId && <p className="text-sm text-gray-600">Meeting ID: <span className="font-mono bg-gray-100 px-1 rounded">{link.meetingId}</span></p>}
-                {link.passcode && <p className="text-sm text-gray-600">Passcode: <span className="font-mono bg-gray-100 px-1 rounded">{link.passcode}</span></p>}
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => handleDelete(link.id)}
-                  className="text-xs text-red-600 hover:text-red-800 px-2 py-1 rounded hover:bg-red-50 transition-colors"
-                >
-                  Delete
-                </button>
-                <a href={link.link} target="_blank" rel="noreferrer" className="text-sm bg-blue-50 text-blue-600 font-medium px-3 py-1.5 rounded hover:bg-blue-100 transition-colors">Join</a>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function TimetableManager({ staff }: { staff: any }) {
   const [timetable, setTimetable] = useState<any[]>([]);
   const [formData, setFormData] = useState({ grade: "", subject: "", day: "Monday", startTime: "", endTime: "" });
@@ -1031,20 +890,27 @@ function StudentAttendanceView({ staff }: { staff: any }) {
       const allAttendance = await getAttendance();
       const allStudents = await getStudents();
       
-      const assignedGrades = staff.assignedClasses?.map((c: any) => c.grade) || [];
-      
-      // Map student data to attendance records
-      const enrichedAttendance = allAttendance.map((record: any) => {
-        const student = allStudents.find((s: any) => s.id === record.studentId);
-        return {
-          ...record,
-          studentName: student?.name || 'Unknown',
-          grade: student?.grade || 'Unknown'
-        };
+      const assignments = normalizeAssignedClasses(staff);
+      const studentById = new Map<string, any>();
+      (allStudents || []).forEach((s: any) => {
+        if (s?.id) studentById.set(String(s.id), s);
       });
 
-      // Filter attendance to only show records for students in the staff's assigned classes
-      const filtered = enrichedAttendance.filter((record: any) => assignedGrades.includes(record.grade));
+      const filtered = (allAttendance || [])
+        .map((record: any) => {
+          const student = studentById.get(String(record.studentId));
+          return {
+            ...record,
+            _student: student,
+            studentName: student?.name || record.studentName || 'Unknown',
+            grade: student?.grade || record.grade || 'Unknown'
+          };
+        })
+        .filter((record: any) => {
+          if (assignments.length === 0) return false;
+          if (!record._student) return false;
+          return studentMatchesAnyAssignment(record._student, assignments);
+        });
       setAttendance(filtered);
     };
     loadData();
