@@ -6,6 +6,12 @@
     },
     "api/health.ts": {
       "maxDuration": 10
+    },
+    "api/email-status.ts": {
+      "maxDuration": 10
+    },
+    "api/send-employee-confirmation.ts": {
+      "maxDuration": 30
     }
   },
   "rewrites": [
