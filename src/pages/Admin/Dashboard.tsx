@@ -119,6 +119,7 @@ export default function AdminDashboard() {
         { name: "Daily Work Submissions", path: "/admin/staff-submissions" },
         { name: "Manage Staff Login", path: "/admin/manage-staff-login" },
         { name: "Salary", path: "/admin/salary" },
+        { name: "Teacher Agreements (ஒப்பந்தம்)", path: "/admin/teacher-agreements" },
       ]
     },
     { 

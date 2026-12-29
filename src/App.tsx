@@ -28,6 +28,7 @@ import AddEmployee from "./pages/Admin/AddEmployee";
 import ManageStaffLogin from "./pages/Admin/ManageStaffLogin";
 import StaffWorkSubmissions from "./pages/Admin/StaffWorkSubmissions";
 import Salary from "./pages/Admin/Salary";
+import TeacherAgreements from "./pages/Admin/TeacherAgreements";
 import AddIncomeExpense from "./pages/Admin/AddIncomeExpense";
 import AccountStatement from "./pages/Admin/AccountStatement";
 import StudentFeeStatement from "./pages/Admin/StudentFeeStatement";
@@ -136,6 +137,7 @@ export default function App() {
           <Route path="manage-staff-login" element={<ManageStaffLogin />} />
           <Route path="staff-submissions" element={<StaffWorkSubmissions />} />
           <Route path="salary" element={<Salary />} />
+          <Route path="teacher-agreements" element={<TeacherAgreements />} />
           <Route path="accounts" element={<Accounts />} />
           <Route path="add-income-expense" element={<AddIncomeExpense />} />
           <Route path="account-statement" element={<AccountStatement />} />

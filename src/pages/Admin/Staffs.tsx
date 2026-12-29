@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { getStaffs, saveStaffs, deleteStaff, getEmployeeTasks, saveEmployeeTasks, EmployeeTask, getStudents } from "../../lib/db";
 import { isTeacherRole, computeTeacherStudentStats, TeacherStudentStats } from "../../lib/teacherAssignments";
-import { Plus, Edit, Trash2, Search, Eye, Download, QrCode, Briefcase, CheckCircle2, Clock, Calendar, ExternalLink, Users, BookOpen, GraduationCap, Mail } from "lucide-react";
+import { Plus, Edit, Trash2, Search, Eye, Download, QrCode, Briefcase, CheckCircle2, Clock, Calendar, ExternalLink, Users, BookOpen, GraduationCap, Mail, FileText } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
 import { toPng } from "html-to-image";
@@ -161,12 +161,20 @@ export default function Staffs() {
           <h1 className="text-2xl font-black text-gray-800 tracking-tight">Staff & Employee Management</h1>
           <p className="text-sm text-gray-500 mt-0.5">Manage teachers, design workers, typists, and management staff</p>
         </div>
-        <button
-          onClick={() => navigate('/admin/add-employee')}
-          className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-bold text-sm flex items-center gap-2 shadow-md transition-all self-start sm:self-auto"
-        >
-          <Plus size={18} /> Add New Employee
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <button
+            onClick={() => navigate('/admin/teacher-agreements')}
+            className="bg-[#0f2557] hover:bg-[#163374] text-white px-4 py-2.5 rounded-xl font-bold text-sm flex items-center gap-2 shadow-md transition-all border border-[#c59b27]/60"
+          >
+            <FileText size={17} className="text-[#f3d87a]" /> 2-Year Agreements
+          </button>
+          <button
+            onClick={() => navigate('/admin/add-employee')}
+            className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-bold text-sm flex items-center gap-2 shadow-md transition-all"
+          >
+            <Plus size={18} /> Add New Employee
+          </button>
+        </div>
       </div>
 
       {/* Filter & Search Bar */}
@@ -315,6 +323,12 @@ export default function Staffs() {
                   </button>
                 )}
                 
+                <button
+                  onClick={() => navigate(`/admin/teacher-agreements?staffId=${encodeURIComponent(String(staff.id))}`)}
+                  className="w-full mb-2 py-1.5 bg-[#0f2557] hover:bg-[#163374] text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors border border-[#c59b27]/50"
+                >
+                  <FileText size={14} className="text-[#f3d87a]" /> Official 4-Page Agreement
+                </button>
                 <button
                   onClick={() => setShowConfirmModal({ show: true, staff })}
                   className="w-full mb-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors border border-indigo-200/70"

@@ -25,7 +25,8 @@ const LARGE_COLLECTION_KEYS = new Set([
   'tamilAsanKnowledge',
   'subjects',
   'notification_history',
-  'agaram_tamil_asan_student_history_v1'
+  'agaram_tamil_asan_student_history_v1',
+  'teacherAgreements'
 ]);
 
 // Fast in-memory cache for synchronous reads

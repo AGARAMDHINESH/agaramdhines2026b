@@ -900,7 +900,7 @@ export const saveData = async (key: string, data: any) => {
       await setDoc(singletonRef, { data: cleanData, updatedAt: now }, { merge: false });
 
       // If key is students/forms/staffs/courses/attendance/etc., sync ALL individual documents cleanly without truncation
-      if (Array.isArray(cleanData) && ['forms', 'students', 'staffs', 'employeeTasks', 'dailyWorkUploads', 'zoomLinks', 'formSubmissions', 'courses', 'courseMaterials', 'youtubeLinks', 'fees', 'classes', 'subjects', 'parcelDeliveries', 'studentTermMarkEntries', 'attendance'].includes(key)) {
+      if (Array.isArray(cleanData) && ['forms', 'students', 'staffs', 'employeeTasks', 'dailyWorkUploads', 'zoomLinks', 'formSubmissions', 'courses', 'courseMaterials', 'youtubeLinks', 'fees', 'classes', 'subjects', 'parcelDeliveries', 'studentTermMarkEntries', 'attendance', 'teacherAgreements'].includes(key)) {
         for (const item of cleanData) {
           if (item && (item.id || item.name || (key === 'attendance' && item.studentId && item.date))) {
             const rawDocId = key === 'attendance'
@@ -3235,6 +3235,95 @@ export const getEmployeeTasks = async (): Promise<EmployeeTask[]> => {
 
 export const saveEmployeeTasks = (tasks: EmployeeTask[]) => saveData('employeeTasks', tasks);
 
+export type AgreementPaymentModel = 'revenue_share' | 'fixed_salary' | 'per_student';
+export type AgreementLanguage = 'bilingual' | 'en' | 'ta';
+export type AgreementStatus = 'Draft' | 'Finalized' | 'Emailed';
+
+export interface AgreementClause {
+  id: string;
+  number: string; // e.g., "01"
+  titleEn: string;
+  titleTa: string;
+  bodyEn: string;
+  bodyTa: string;
+}
+
+export interface WitnessInfo {
+  name: string;
+  nic: string;
+  date: string;
+}
+
+export interface TeacherAgreement {
+  id: string;
+  referenceNumber: string;
+  issueDate: string; // YYYY-MM-DD
+  status: AgreementStatus;
+  linkedStaffRecordId?: string;
+  language: AgreementLanguage;
+
+  // 17 required teacher/employment fields
+  teacherFullName: string;
+  staffId: string;
+  email: string;
+  mobile: string;
+  residentialAddress: string;
+  designation: string;
+  subjects: string;
+  assignedGrades: string;
+  dateOfJoining: string; // YYYY-MM-DD
+  agreementStartDate: string; // YYYY-MM-DD
+  agreementEndDate: string; // YYYY-MM-DD
+  paymentMethod: AgreementPaymentModel;
+  revenueSharePercentage: string; // blank by default - never invent
+  fixedMonthlySalary: string; // blank by default - never invent
+  perStudentRate: string; // optional for per-student model - blank by default
+  monthlyPaymentDate: string;
+  workingSchedule: string;
+  specialConditions: string;
+
+  // Editable letter & agreement content
+  appointmentIntroEn: string;
+  appointmentIntroTa: string;
+  clauses: AgreementClause[];
+
+  // Execution metadata (signatures/seals stay handwritten blank)
+  directorName: string;
+  witness1: WitnessInfo;
+  witness2: WitnessInfo;
+
+  // Email & audit tracking
+  emailedAt?: string;
+  emailedTo?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const getTeacherAgreements = async (): Promise<TeacherAgreement[]> => {
+  const raw = await getData('teacherAgreements', []);
+  return Array.isArray(raw) ? raw : [];
+};
+
+export const saveTeacherAgreements = (agreements: TeacherAgreement[]) =>
+  saveData('teacherAgreements', agreements);
+
+export const deleteTeacherAgreement = async (id: string): Promise<TeacherAgreement[]> => {
+  const current = await getTeacherAgreements();
+  const updated = current.filter((a) => String(a.id) !== String(id));
+  await saveTeacherAgreements(updated);
+  if (isFirebaseConfigured) {
+    try {
+      const docId = String(id).trim().replace(/[/\\#?]/g, '_');
+      if (docId && docId !== '_') {
+        await deleteDoc(doc(db, 'teacherAgreements', docId));
+      }
+    } catch (err) {
+      console.warn('Firestore delete warning for teacherAgreements:', err);
+    }
+  }
+  return updated;
+};
+
 export interface DailyWorkUpload {
   id: string;
   staffId: string;
@@ -4984,7 +5073,7 @@ export const ALL_BACKUP_COLLECTIONS = [
   'incomeExpense', 'grades', 'timetable', 'examMarks', 'webPosts',
   'examSettings', 'announcements', 'behaviourRecords', 'questionPapers',
   'chatMessages', 'forms', 'formSubmissions', 'employeeTasks', 'dailyWorkUploads',
-  'parcelDeliveries', 'parcelSenderSettings', 'studentTermMarkEntries'
+  'parcelDeliveries', 'parcelSenderSettings', 'studentTermMarkEntries', 'teacherAgreements'
 ];
 
 export interface BackupOptions {
