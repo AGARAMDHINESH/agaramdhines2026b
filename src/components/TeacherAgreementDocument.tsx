@@ -15,10 +15,10 @@ interface TeacherAgreementDocumentProps {
   rootId?: string;
 }
 
-const FONT_SANS = "'Plus Jakarta Sans', 'Noto Sans Tamil', system-ui, sans-serif";
+const FONT_SANS = "'Plus Jakarta Sans', 'Noto Sans Tamil', 'Segoe UI', system-ui, sans-serif";
 const FONT_SERIF = "'Merriweather', 'Noto Sans Tamil', Georgia, serif";
 
-const displayOrBlank = (val?: string, blank = "________________") => {
+const displayOrBlank = (val?: string, blank = "____________________") => {
   const cleaned = String(val || "").trim();
   return cleaned.length > 0 ? cleaned : blank;
 };
@@ -44,6 +44,9 @@ export default function TeacherAgreementDocument({
   const clauseGroup1 = agreement.clauses.slice(0, 6);
   const clauseGroup2 = agreement.clauses.slice(6, 12);
 
+  const imgCrossOrigin =
+    logoSrc.startsWith("data:") || logoSrc.startsWith("/") ? undefined : "anonymous";
+
   const pageShellStyle: React.CSSProperties = {
     width: "794px",
     height: "1123px",
@@ -57,67 +60,133 @@ export default function TeacherAgreementDocument({
     boxSizing: "border-box",
   };
 
-  const renderRunningHeader = (sectionTagEn: string, sectionTagTa: string) => (
-    <div style={{ flexShrink: 0 }}>
-      <div
+  const renderWatermark = () => (
+    <div
+      aria-hidden="true"
+      style={{
+        position: "absolute",
+        inset: 0,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        pointerEvents: "none",
+        zIndex: 0,
+      }}
+    >
+      <img
+        src={logoSrc}
+        alt=""
+        crossOrigin={imgCrossOrigin}
         style={{
-          height: "6px",
-          background: "linear-gradient(90deg, #0f2557 0%, #1d4ed8 65%, #c59b27 100%)",
+          width: "360px",
+          height: "360px",
+          objectFit: "contain",
+          opacity: 0.04,
+          filter: "grayscale(20%)",
         }}
       />
+    </div>
+  );
+
+  const renderTopAccentBars = (thick = false) => (
+    <div style={{ flexShrink: 0, position: "relative", zIndex: 2 }}>
+      <div
+        style={{
+          height: thick ? "8px" : "6px",
+          background: "linear-gradient(90deg, #0b1f4d 0%, #1d4ed8 62%, #0b1f4d 100%)",
+        }}
+      />
+      <div style={{ height: "2px", backgroundColor: "#ffffff" }} />
+      <div
+        style={{
+          height: thick ? "3.5px" : "2.5px",
+          background: "linear-gradient(90deg, #c59b27 0%, #f0d270 50%, #c59b27 100%)",
+        }}
+      />
+    </div>
+  );
+
+  const renderRunningHeader = (sectionTagEn: string, sectionTagTa: string) => (
+    <div style={{ flexShrink: 0, position: "relative", zIndex: 2 }}>
+      {renderTopAccentBars(false)}
       <div
         style={{
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "14px 44px 10px 44px",
-          borderBottom: "1px solid #cbd5e1",
-          backgroundColor: "#f8fafc",
+          padding: "13px 44px 10px 44px",
+          borderBottom: "1.5px solid #cbd5e1",
+          backgroundColor: "#ffffff",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <img
-            src={logoSrc}
-            alt="Academy Logo"
-            crossOrigin="anonymous"
+          <div
             style={{
-              width: "38px",
-              height: "38px",
-              objectFit: "contain",
-              borderRadius: "6px",
-              border: "1px solid #e2e8f0",
-              backgroundColor: "#ffffff",
+              width: "44px",
+              height: "44px",
+              borderRadius: "50%",
               padding: "2px",
+              border: "2px solid #c59b27",
+              backgroundColor: "#ffffff",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              overflow: "hidden",
+              flexShrink: 0,
             }}
-          />
+          >
+            <img
+              src={logoSrc}
+              alt="Academy Logo"
+              crossOrigin={imgCrossOrigin}
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: "contain",
+                borderRadius: "50%",
+              }}
+            />
+          </div>
           <div>
             <div
               style={{
                 fontFamily: FONT_SERIF,
                 fontSize: "13px",
                 fontWeight: 700,
-                color: "#0f2557",
+                color: "#0b1f4d",
                 letterSpacing: "0.04em",
               }}
             >
               {ACADEMY_IDENTITY.name}
             </div>
-            <div style={{ fontSize: "9.5px", color: "#475569", marginTop: "1px" }}>
+            <div style={{ fontSize: "9.2px", color: "#475569", marginTop: "1px", fontWeight: 500 }}>
               {showEn ? sectionTagEn : ""}
-              {isBilingual ? " • " : ""}
+              {isBilingual ? "  •  " : ""}
               {showTa ? sectionTagTa : ""}
             </div>
           </div>
         </div>
-        <div style={{ textAlign: "right", fontSize: "9.5px", color: "#334155", lineHeight: 1.45 }}>
+        <div
+          style={{
+            textAlign: "right",
+            fontSize: "9.2px",
+            color: "#334155",
+            lineHeight: 1.45,
+            backgroundColor: "#f8fafc",
+            border: "1px solid #e2e8f0",
+            borderRight: "3px solid #c59b27",
+            borderRadius: "4px",
+            padding: "5px 10px",
+          }}
+        >
           <div>
-            <span style={{ color: "#64748b" }}>Ref: </span>
-            <strong style={{ color: "#0f2557", fontFamily: "monospace", fontSize: "10px" }}>
+            <span style={{ color: "#64748b", fontWeight: 600 }}>Ref: </span>
+            <strong style={{ color: "#0b1f4d", fontFamily: "monospace", fontSize: "9.5px" }}>
               {agreement.referenceNumber || "ADOA/AGR/DRAFT"}
             </strong>
           </div>
           <div>
-            <span style={{ color: "#64748b" }}>Date: </span>
+            <span style={{ color: "#64748b", fontWeight: 600 }}>Date: </span>
             <span>{formatReadableDate(agreement.issueDate)}</span>
           </div>
         </div>
@@ -126,12 +195,12 @@ export default function TeacherAgreementDocument({
   );
 
   const renderFooter = (pageNum: number) => (
-    <div style={{ flexShrink: 0, marginTop: "auto" }}>
+    <div style={{ flexShrink: 0, marginTop: "auto", position: "relative", zIndex: 2 }}>
       <div
         style={{
-          height: "2px",
-          background: "linear-gradient(90deg, #0f2557 0%, #c59b27 50%, #0f2557 100%)",
           margin: "0 44px",
+          height: "1.5px",
+          background: "linear-gradient(90deg, #0b1f4d 0%, #c59b27 50%, #0b1f4d 100%)",
         }}
       />
       <div
@@ -139,21 +208,33 @@ export default function TeacherAgreementDocument({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "10px 44px 16px 44px",
-          fontSize: "9.5px",
+          padding: "9px 44px 15px 44px",
+          fontSize: "9.2px",
           color: "#475569",
+          backgroundColor: "#ffffff",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
           <span>
-            <strong style={{ color: "#0f2557" }}>Email:</strong> {ACADEMY_IDENTITY.email}
+            <strong style={{ color: "#0b1f4d" }}>Email:</strong> {ACADEMY_IDENTITY.email}
           </span>
-          <span style={{ color: "#c59b27" }}>|</span>
+          <span style={{ color: "#c59b27", fontWeight: 800 }}>◆</span>
           <span>
-            <strong style={{ color: "#0f2557" }}>Web:</strong> {ACADEMY_IDENTITY.website}
+            <strong style={{ color: "#0b1f4d" }}>Web:</strong> {ACADEMY_IDENTITY.website}
           </span>
         </div>
-        <div style={{ fontWeight: 700, color: "#0f2557", letterSpacing: "0.02em" }}>
+        <div
+          style={{
+            fontWeight: 700,
+            color: "#0b1f4d",
+            backgroundColor: "#f1f5f9",
+            border: "1px solid #cbd5e1",
+            borderRadius: "4px",
+            padding: "2px 9px",
+            fontSize: "8.8px",
+            letterSpacing: "0.03em",
+          }}
+        >
           Page {pageNum} of 4
         </div>
       </div>
@@ -166,37 +247,39 @@ export default function TeacherAgreementDocument({
       <div
         key={clause.id}
         style={{
-          border: "1px solid #e2e8f0",
-          borderLeft: "4px solid #0f2557",
-          borderRadius: "4px",
-          padding: isBilingual ? "8px 13px" : "12px 15px",
-          backgroundColor: "#ffffff",
-          marginBottom: isBilingual ? "8.5px" : "12px",
+          border: "1px solid #dbe3ef",
+          borderLeft: "4px solid #0b1f4d",
+          borderRadius: "6px",
+          padding: isBilingual ? "8.5px 14px" : "13px 16px",
+          backgroundColor: "rgba(255,255,255,0.94)",
+          marginBottom: isBilingual ? "9px" : "13px",
+          boxShadow: "0 1px 2px rgba(15, 37, 87, 0.04)",
         }}
       >
         <div
           style={{
             display: "flex",
-            alignItems: "baseline",
+            alignItems: "center",
             justifyContent: "space-between",
-            gap: "8px",
-            marginBottom: isBilingual ? "4px" : "6px",
-            borderBottom: "1px solid #f1f5f9",
-            paddingBottom: "3px",
+            gap: "10px",
+            marginBottom: isBilingual ? "4.5px" : "6.5px",
+            borderBottom: "1px solid #e2e8f0",
+            paddingBottom: "3.5px",
           }}
         >
-          <div style={{ fontSize: isBilingual ? "10.5px" : "12px", fontWeight: 800, color: "#0f2557" }}>
+          <div style={{ fontSize: isBilingual ? "10.3px" : "11.8px", fontWeight: 800, color: "#0b1f4d" }}>
             <span
               style={{
                 display: "inline-block",
-                backgroundColor: "#0f2557",
-                color: "#f8fafc",
-                fontSize: "9px",
+                backgroundColor: "#0b1f4d",
+                color: "#f8e396",
+                fontSize: "8.5px",
                 fontWeight: 800,
-                padding: "1px 6px",
+                padding: "1.5px 7px",
                 borderRadius: "3px",
-                marginRight: "7px",
-                letterSpacing: "0.04em",
+                marginRight: "8px",
+                letterSpacing: "0.05em",
+                border: "1px solid #c59b27",
               }}
             >
               CLAUSE {clause.number}
@@ -204,7 +287,7 @@ export default function TeacherAgreementDocument({
             {showEn ? clause.titleEn : clause.titleTa}
           </div>
           {isBilingual && (
-            <div style={{ fontSize: "9.5px", fontWeight: 700, color: "#1d4ed8", textAlign: "right" }}>
+            <div style={{ fontSize: "9.2px", fontWeight: 700, color: "#1d4ed8", textAlign: "right" }}>
               {clause.titleTa}
             </div>
           )}
@@ -213,8 +296,8 @@ export default function TeacherAgreementDocument({
         {showEn && (
           <p
             style={{
-              fontSize: isBilingual ? "9.25px" : "10.75px",
-              lineHeight: isBilingual ? 1.42 : 1.58,
+              fontSize: isBilingual ? "9.2px" : "10.8px",
+              lineHeight: isBilingual ? 1.44 : 1.6,
               color: "#1e293b",
               margin: 0,
               textAlign: "justify",
@@ -227,12 +310,12 @@ export default function TeacherAgreementDocument({
         {showTa && (
           <p
             style={{
-              fontSize: isBilingual ? "8.7px" : "10.1px",
-              lineHeight: isBilingual ? 1.44 : 1.62,
+              fontSize: isBilingual ? "8.65px" : "10.2px",
+              lineHeight: isBilingual ? 1.46 : 1.64,
               color: "#334155",
               margin: isBilingual ? "4px 0 0 0" : 0,
               paddingTop: isBilingual ? "3.5px" : 0,
-              borderTop: isBilingual ? "1px dashed #e2e8f0" : "none",
+              borderTop: isBilingual ? "1px dashed #cbd5e1" : "none",
               textAlign: "justify",
             }}
           >
@@ -243,13 +326,14 @@ export default function TeacherAgreementDocument({
         {isPaymentClause && (
           <div
             style={{
-              marginTop: "6px",
-              padding: "5px 10px",
+              marginTop: "6.5px",
+              padding: "5.5px 10px",
               backgroundColor: "#eff6ff",
               border: "1px solid #bfdbfe",
+              borderLeft: "3px solid #c59b27",
               borderRadius: "4px",
-              fontSize: "8.8px",
-              color: "#0f2557",
+              fontSize: "8.7px",
+              color: "#0b1f4d",
               display: "flex",
               justifyContent: "space-between",
               gap: "10px",
@@ -270,7 +354,7 @@ export default function TeacherAgreementDocument({
   const employeeRows: Array<{ labelEn: string; labelTa: string; value: string }> = [
     { labelEn: "Teacher Full Name", labelTa: "ஆசிரியர் முழுப் பெயர்", value: displayOrBlank(agreement.teacherFullName) },
     { labelEn: "Staff ID", labelTa: "பணியாளர் எண்", value: displayOrBlank(agreement.staffId) },
-    { labelEn: "Email Address", labelTa: "மின்னஞ்சல்", value: displayOrBlank(agreement.email) },
+    { labelEn: "Email Address", labelTa: "மின்னஞ்சல் முகவரி", value: displayOrBlank(agreement.email) },
     { labelEn: "Mobile Number", labelTa: "தொலைபேசி எண்", value: displayOrBlank(agreement.mobile) },
     { labelEn: "Residential Address", labelTa: "வதிவிட முகவரி", value: displayOrBlank(agreement.residentialAddress) },
     { labelEn: "Designation / Position", labelTa: "பதவி", value: displayOrBlank(agreement.designation) },
@@ -324,124 +408,171 @@ export default function TeacherAgreementDocument({
 
   return (
     <div id={rootId} style={scaledWrapperStyle}>
-      {/* ==================== PAGE 1: LETTERHEAD & APPOINTMENT LETTER ==================== */}
+      {/* ==================== PAGE 1: EXECUTIVE LETTERHEAD & APPOINTMENT LETTER ==================== */}
       <div
         ref={setPageRef(0)}
         className="a4-agreement-page shadow-xl border border-slate-200"
         style={{ ...pageShellStyle, ...pageTransformStyle }}
       >
-        {/* Top Gold + Navy Corporate Letterhead */}
+        {renderWatermark()}
+        {renderTopAccentBars(true)}
+
+        {/* Executive White Corporate Letterhead */}
         <div
           style={{
-            height: "10px",
-            background: "linear-gradient(90deg, #0f2557 0%, #1d4ed8 60%, #c59b27 100%)",
-            flexShrink: 0,
-          }}
-        />
-        <div
-          style={{
-            background: "linear-gradient(135deg, #0f2557 0%, #163374 55%, #1d4ed8 100%)",
-            color: "#ffffff",
-            padding: "24px 44px",
+            padding: "20px 44px 16px 44px",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
             gap: "18px",
-            borderBottom: "4px solid #c59b27",
-            flexShrink: 0,
+            position: "relative",
+            zIndex: 2,
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: "18px" }}>
             <div
               style={{
-                width: "76px",
-                height: "76px",
-                borderRadius: "10px",
+                width: "86px",
+                height: "86px",
+                borderRadius: "50%",
                 backgroundColor: "#ffffff",
-                padding: "6px",
-                border: "2px solid #c59b27",
+                padding: "3px",
+                border: "2.5px solid #c59b27",
+                boxShadow: "0 4px 14px rgba(11, 31, 77, 0.14)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
+                overflow: "hidden",
                 flexShrink: 0,
               }}
             >
               <img
                 src={logoSrc}
                 alt="Agaram Dhines Online Academy Logo"
-                crossOrigin="anonymous"
-                style={{ width: "100%", height: "100%", objectFit: "contain" }}
+                crossOrigin={imgCrossOrigin}
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "contain",
+                  borderRadius: "50%",
+                }}
               />
             </div>
             <div>
               <div
                 style={{
                   fontFamily: FONT_SERIF,
-                  fontSize: "21px",
+                  fontSize: "20.5px",
                   fontWeight: 700,
-                  letterSpacing: "0.04em",
-                  lineHeight: 1.2,
-                  color: "#ffffff",
+                  letterSpacing: "0.03em",
+                  lineHeight: 1.18,
+                  color: "#0b1f4d",
                 }}
               >
                 {ACADEMY_IDENTITY.name}
               </div>
-              {showTa && (
-                <div
-                  style={{
-                    fontSize: "12.5px",
-                    fontWeight: 600,
-                    color: "#f3d87a",
-                    marginTop: "3px",
-                  }}
-                >
-                  {ACADEMY_IDENTITY.nameTa}
-                </div>
-              )}
-              <div style={{ fontSize: "10px", color: "#cbd5e1", marginTop: "5px", letterSpacing: "0.03em" }}>
-                {ACADEMY_IDENTITY.email} &nbsp;•&nbsp; {ACADEMY_IDENTITY.website} &nbsp;•&nbsp; {ACADEMY_IDENTITY.country}
+              <div
+                style={{
+                  fontSize: "12.5px",
+                  fontWeight: 700,
+                  color: "#1d4ed8",
+                  marginTop: "3px",
+                }}
+              >
+                {ACADEMY_IDENTITY.nameTa}
+              </div>
+              <div
+                style={{
+                  fontSize: "9.4px",
+                  color: "#475569",
+                  marginTop: "5px",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  flexWrap: "wrap",
+                }}
+              >
+                <span>{ACADEMY_IDENTITY.email}</span>
+                <span style={{ color: "#c59b27", fontWeight: 800 }}>◆</span>
+                <span>{ACADEMY_IDENTITY.website}</span>
+                <span style={{ color: "#c59b27", fontWeight: 800 }}>◆</span>
+                <span>{ACADEMY_IDENTITY.country}</span>
               </div>
             </div>
           </div>
+
+          {/* Right Document Control Box */}
           <div
             style={{
               textAlign: "right",
-              borderLeft: "1px solid rgba(255,255,255,0.25)",
-              paddingLeft: "16px",
+              backgroundColor: "#f8fafc",
+              border: "1px solid #cbd5e1",
+              borderTop: "3px solid #0b1f4d",
+              borderRadius: "6px",
+              padding: "9px 14px",
+              minWidth: "185px",
               flexShrink: 0,
             }}
           >
-            <div style={{ fontSize: "8.5px", textTransform: "uppercase", letterSpacing: "0.14em", color: "#f3d87a" }}>
+            <div
+              style={{
+                fontSize: "8px",
+                textTransform: "uppercase",
+                letterSpacing: "0.14em",
+                color: "#9a7412",
+                fontWeight: 800,
+              }}
+            >
               Official HR Document
             </div>
-            <div style={{ fontSize: "10px", marginTop: "6px", color: "#e2e8f0" }}>
-              Ref: <strong style={{ color: "#ffffff", fontFamily: "monospace" }}>{agreement.referenceNumber}</strong>
+            <div style={{ fontSize: "9.5px", marginTop: "5px", color: "#475569" }}>
+              Ref No.:
+              <div style={{ color: "#0b1f4d", fontFamily: "monospace", fontWeight: 800, fontSize: "10px" }}>
+                {agreement.referenceNumber}
+              </div>
             </div>
-            <div style={{ fontSize: "10px", marginTop: "3px", color: "#e2e8f0" }}>
-              Issued: <strong style={{ color: "#ffffff" }}>{formatReadableDate(agreement.issueDate)}</strong>
+            <div style={{ fontSize: "9.5px", marginTop: "4px", color: "#475569" }}>
+              Date of Issue:{" "}
+              <strong style={{ color: "#0b1f4d" }}>{formatReadableDate(agreement.issueDate)}</strong>
             </div>
           </div>
         </div>
 
+        {/* Double Gold & Navy Divider */}
+        <div style={{ padding: "0 44px", position: "relative", zIndex: 2 }}>
+          <div style={{ height: "2px", backgroundColor: "#0b1f4d" }} />
+          <div style={{ height: "2px" }} />
+          <div style={{ height: "1px", backgroundColor: "#c59b27" }} />
+        </div>
+
         {/* Page 1 Body */}
-        <div style={{ padding: "24px 44px 14px 44px", flex: 1, display: "flex", flexDirection: "column" }}>
+        <div
+          style={{
+            padding: "18px 44px 12px 44px",
+            flex: 1,
+            display: "flex",
+            flexDirection: "column",
+            position: "relative",
+            zIndex: 2,
+          }}
+        >
           {/* Subject Title Banner */}
           <div
             style={{
               textAlign: "center",
               padding: "10px 18px",
-              backgroundColor: "#f8fafc",
-              borderTop: "2px solid #0f2557",
-              borderBottom: "2px solid #c59b27",
-              marginBottom: "16px",
+              background: "linear-gradient(135deg, #0b1f4d 0%, #163374 100%)",
+              color: "#ffffff",
+              borderRadius: "6px",
+              borderBottom: "3px solid #c59b27",
+              marginBottom: "14px",
             }}
           >
             <div
               style={{
                 fontFamily: FONT_SERIF,
-                fontSize: "15px",
+                fontSize: "14px",
                 fontWeight: 700,
-                color: "#0f2557",
                 letterSpacing: "0.06em",
                 textTransform: "uppercase",
               }}
@@ -451,63 +582,89 @@ export default function TeacherAgreementDocument({
                 : "Official Appointment Confirmation Letter"}
             </div>
             {isBilingual && (
-              <div style={{ fontSize: "11px", fontWeight: 700, color: "#1d4ed8", marginTop: "3px" }}>
+              <div style={{ fontSize: "10.5px", fontWeight: 600, color: "#f8e396", marginTop: "2.5px" }}>
                 அதிகாரப்பூர்வ பணி நியமன உறுதிப்படுத்தல் கடிதம் &amp; 2 வருடப் பணி ஒப்பந்தம்
               </div>
             )}
           </div>
 
-          {/* Addressed To */}
+          {/* Addressed To + Term Badge */}
           <div
             style={{
               display: "flex",
               justifyContent: "space-between",
-              alignItems: "flex-start",
+              alignItems: "stretch",
+              gap: "16px",
               marginBottom: "12px",
-              fontSize: "10.5px",
             }}
           >
-            <div>
-              <div style={{ fontSize: "9px", fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.08em" }}>
-                {lang === "ta" ? "பெறுநர் / ஆசிரியர்" : "To"}
+            <div
+              style={{
+                flex: 1,
+                backgroundColor: "#f8fafc",
+                border: "1px solid #e2e8f0",
+                borderLeft: "3.5px solid #c59b27",
+                borderRadius: "5px",
+                padding: "9px 14px",
+                fontSize: "10px",
+              }}
+            >
+              <div
+                style={{
+                  fontSize: "8.2px",
+                  fontWeight: 800,
+                  color: "#64748b",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.09em",
+                }}
+              >
+                {lang === "ta" ? "பெறுநர் / ஆசிரியர்" : "Addressed To"}
               </div>
-              <div style={{ fontSize: "13px", fontWeight: 800, color: "#0f2557", marginTop: "2px" }}>
+              <div style={{ fontSize: "13px", fontWeight: 800, color: "#0b1f4d", marginTop: "2px" }}>
                 {displayOrBlank(agreement.teacherFullName, "________________________")}
               </div>
-              <div style={{ color: "#334155", marginTop: "1px" }}>
-                {displayOrBlank(agreement.designation, "Teacher")} • Staff ID:{" "}
-                <strong style={{ fontFamily: "monospace" }}>{displayOrBlank(agreement.staffId, "________")}</strong>
+              <div style={{ color: "#334155", marginTop: "1px", fontWeight: 600 }}>
+                {displayOrBlank(agreement.designation, "Teacher")} &nbsp;•&nbsp; Staff ID:{" "}
+                <strong style={{ fontFamily: "monospace", color: "#1d4ed8" }}>
+                  {displayOrBlank(agreement.staffId, "________")}
+                </strong>
               </div>
-              <div style={{ color: "#475569", fontSize: "9.8px", marginTop: "1px" }}>
+              <div style={{ color: "#475569", fontSize: "9.2px", marginTop: "2px" }}>
                 {displayOrBlank(agreement.residentialAddress, "Residential Address: ________________________")}
               </div>
             </div>
+
             <div
               style={{
                 backgroundColor: "#eff6ff",
                 border: "1px solid #bfdbfe",
-                borderRadius: "6px",
-                padding: "6px 12px",
+                borderTop: "3px solid #1d4ed8",
+                borderRadius: "5px",
+                padding: "9px 14px",
                 textAlign: "right",
-                fontSize: "9.5px",
-                color: "#0f2557",
+                fontSize: "9.2px",
+                color: "#0b1f4d",
+                minWidth: "180px",
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "center",
               }}
             >
-              <div style={{ fontWeight: 700, textTransform: "uppercase", fontSize: "8.2px", color: "#1d4ed8" }}>
+              <div style={{ fontWeight: 800, textTransform: "uppercase", fontSize: "8px", color: "#1d4ed8", letterSpacing: "0.06em" }}>
                 Service Commitment
               </div>
-              <div style={{ fontWeight: 800, fontSize: "11px", marginTop: "1px" }}>
+              <div style={{ fontWeight: 800, fontSize: "12.5px", marginTop: "2px", color: "#0b1f4d" }}>
                 2 Years / 24 Months
               </div>
-              <div style={{ fontSize: "8.8px", color: "#334155" }}>
+              <div style={{ fontSize: "8.8px", color: "#334155", marginTop: "2px", fontWeight: 600 }}>
                 {PAYMENT_MODEL_LABELS[agreement.paymentMethod].en}
               </div>
             </div>
           </div>
 
           {/* Salutation & Intro */}
-          <div style={{ marginBottom: "13px" }}>
-            <div style={{ fontSize: "10.5px", fontWeight: 700, color: "#0f2557", marginBottom: "5px" }}>
+          <div style={{ marginBottom: "11px" }}>
+            <div style={{ fontSize: "10.5px", fontWeight: 800, color: "#0b1f4d", marginBottom: "4px" }}>
               {lang === "ta"
                 ? `மதிப்பிற்குரிய ${agreement.teacherFullName || "ஆசிரியர்"} அவர்களுக்கு,`
                 : `Dear ${agreement.teacherFullName || "Teacher"},`}
@@ -515,8 +672,8 @@ export default function TeacherAgreementDocument({
             {showEn && (
               <p
                 style={{
-                  fontSize: isBilingual ? "9.8px" : "11px",
-                  lineHeight: 1.5,
+                  fontSize: isBilingual ? "9.5px" : "10.8px",
+                  lineHeight: 1.48,
                   color: "#1e293b",
                   margin: 0,
                   textAlign: "justify",
@@ -528,10 +685,10 @@ export default function TeacherAgreementDocument({
             {showTa && (
               <p
                 style={{
-                  fontSize: isBilingual ? "9.2px" : "10.5px",
-                  lineHeight: 1.54,
+                  fontSize: isBilingual ? "8.9px" : "10.3px",
+                  lineHeight: 1.52,
                   color: "#334155",
-                  margin: isBilingual ? "6px 0 0 0" : 0,
+                  margin: isBilingual ? "5px 0 0 0" : 0,
                   textAlign: "justify",
                 }}
               >
@@ -541,31 +698,29 @@ export default function TeacherAgreementDocument({
           </div>
 
           {/* Employee & Terms Summary Table */}
-          <div style={{ marginBottom: "12px" }}>
+          <div style={{ marginBottom: "11px", borderRadius: "6px", overflow: "hidden", border: "1px solid #cbd5e1" }}>
             <div
               style={{
-                backgroundColor: "#0f2557",
+                backgroundColor: "#0b1f4d",
                 color: "#ffffff",
-                fontSize: "9.5px",
+                fontSize: "9.2px",
                 fontWeight: 700,
-                padding: "5px 12px",
+                padding: "5.5px 12px",
                 letterSpacing: "0.06em",
                 textTransform: "uppercase",
-                borderTopLeftRadius: "4px",
-                borderTopRightRadius: "4px",
                 display: "flex",
                 justifyContent: "space-between",
+                borderBottom: "2px solid #c59b27",
               }}
             >
-              <span>{lang === "ta" ? "பணியாளர் மற்றும் நியமன விபரங்கள்" : "Appointment & Employment Details"}</span>
-              {isBilingual && <span style={{ color: "#f3d87a" }}>பணியாளர் மற்றும் நியமன விபரங்கள்</span>}
+              <span>{lang === "ta" ? "பணியாளர் மற்றும் நியமன விபரங்கள்" : "Appointment & Employment Schedule"}</span>
+              {isBilingual && <span style={{ color: "#f8e396" }}>பணியாளர் மற்றும் நியமன விபரங்கள்</span>}
             </div>
             <table
               style={{
                 width: "100%",
                 borderCollapse: "collapse",
-                fontSize: "9.4px",
-                border: "1px solid #cbd5e1",
+                fontSize: "9.2px",
               }}
             >
               <tbody>
@@ -574,15 +729,15 @@ export default function TeacherAgreementDocument({
                     key={row.labelEn}
                     style={{
                       backgroundColor: idx % 2 === 0 ? "#ffffff" : "#f8fafc",
-                      borderBottom: "1px solid #e2e8f0",
+                      borderBottom: idx === employeeRows.length - 1 ? "none" : "1px solid #e2e8f0",
                     }}
                   >
                     <td
                       style={{
                         width: "39%",
-                        padding: isBilingual ? "5px 10px" : "6.5px 12px",
+                        padding: isBilingual ? "4.6px 11px" : "6.2px 12px",
                         fontWeight: 700,
-                        color: "#0f2557",
+                        color: "#0b1f4d",
                         borderRight: "1px solid #e2e8f0",
                         verticalAlign: "top",
                       }}
@@ -591,8 +746,8 @@ export default function TeacherAgreementDocument({
                       {showTa && (
                         <div
                           style={{
-                            fontSize: isBilingual ? "8.2px" : "9.4px",
-                            color: isBilingual ? "#1d4ed8" : "#0f2557",
+                            fontSize: isBilingual ? "8px" : "9.2px",
+                            color: isBilingual ? "#1d4ed8" : "#0b1f4d",
                             fontWeight: isBilingual ? 600 : 700,
                           }}
                         >
@@ -602,7 +757,7 @@ export default function TeacherAgreementDocument({
                     </td>
                     <td
                       style={{
-                        padding: isBilingual ? "5px 10px" : "6.5px 12px",
+                        padding: isBilingual ? "4.6px 11px" : "6.2px 12px",
                         color: "#0f172a",
                         fontWeight: idx < 2 || idx === 9 ? 700 : 500,
                         verticalAlign: "middle",
@@ -616,19 +771,19 @@ export default function TeacherAgreementDocument({
             </table>
           </div>
 
-          {/* Special Conditions (if entered or blank space) */}
+          {/* Special Conditions */}
           <div
             style={{
-              border: "1px solid #cbd5e1",
+              border: "1px solid #e6d5a3",
               borderLeft: "4px solid #c59b27",
-              backgroundColor: "#fffbeb",
-              borderRadius: "4px",
+              backgroundColor: "#fffdf5",
+              borderRadius: "5px",
               padding: "7px 12px",
-              fontSize: "9.2px",
-              marginBottom: "16px",
+              fontSize: "9px",
+              marginBottom: "10px",
             }}
           >
-            <div style={{ fontWeight: 800, color: "#0f2557", marginBottom: "2px", fontSize: "9px", textTransform: "uppercase" }}>
+            <div style={{ fontWeight: 800, color: "#0b1f4d", marginBottom: "2px", fontSize: "8.8px", textTransform: "uppercase", letterSpacing: "0.04em" }}>
               {lang === "ta" ? "சிறப்பு நிபந்தனைகள்" : "Special Conditions"}
               {isBilingual ? " / சிறப்பு நிபந்தனைகள்" : ""}
             </div>
@@ -645,39 +800,40 @@ export default function TeacherAgreementDocument({
           <div
             style={{
               marginTop: "auto",
-              paddingTop: "8px",
+              paddingTop: "6px",
+              paddingBottom: "4px",
               display: "flex",
               justifyContent: "space-between",
               alignItems: "flex-end",
             }}
           >
-            <div style={{ maxWidth: "430px", fontSize: "9.3px", color: "#334155", lineHeight: 1.45 }}>
+            <div style={{ maxWidth: "410px", fontSize: "9.2px", color: "#334155", lineHeight: 1.48 }}>
               {showEn && (
                 <div>
-                  We warmly welcome you to <strong>{ACADEMY_IDENTITY.name}</strong> and look forward to a meaningful
-                  and impactful academic partnership.
+                  We warmly welcome you to <strong>{ACADEMY_IDENTITY.name}</strong> and look forward to a
+                  distinguished and impactful academic partnership.
                 </div>
               )}
               {showTa && (
-                <div style={{ marginTop: isBilingual ? "3px" : 0, color: "#475569", fontSize: "8.8px" }}>
+                <div style={{ marginTop: isBilingual ? "3px" : 0, color: "#475569", fontSize: "8.7px" }}>
                   அகரம் தினேஷ் ஆன்லைன் அகாடமிக்கு உங்களை அன்புடன் வரவேற்கிறோம்.
                 </div>
               )}
             </div>
-            <div style={{ width: "225px", textAlign: "left" }}>
+            <div style={{ width: "235px", textAlign: "left" }}>
               <div style={{ fontSize: "9.2px", fontWeight: 700, color: "#475569", marginBottom: "38px" }}>
                 For {ACADEMY_IDENTITY.name},
               </div>
-              <div style={{ borderTop: "1.5px solid #0f2557", paddingTop: "5px" }}>
-                <div style={{ fontSize: "11px", fontWeight: 800, color: "#0f2557" }}>
+              <div style={{ borderTop: "1.5px solid #0b1f4d", paddingTop: "5px" }}>
+                <div style={{ fontSize: "11px", fontWeight: 800, color: "#0b1f4d" }}>
                   {agreement.directorName || ACADEMY_IDENTITY.director}
                 </div>
-                <div style={{ fontSize: "9px", color: "#475569" }}>
+                <div style={{ fontSize: "9px", color: "#475569", fontWeight: 600 }}>
                   {ACADEMY_IDENTITY.directorTitleEn}
                   {showTa ? ` / ${ACADEMY_IDENTITY.directorTitleTa}` : ""}
                 </div>
-                <div style={{ fontSize: "8.5px", color: "#64748b", marginTop: "2px" }}>
-                  Authorized Signature (கையொப்பம்)
+                <div style={{ fontSize: "8.2px", color: "#64748b", marginTop: "2px" }}>
+                  Authorized Signature (அதிகாரப்பூர்வ கையொப்பம்)
                 </div>
               </div>
             </div>
@@ -693,17 +849,27 @@ export default function TeacherAgreementDocument({
         className="a4-agreement-page shadow-xl border border-slate-200"
         style={{ ...pageShellStyle, ...pageTransformStyle }}
       >
+        {renderWatermark()}
         {renderRunningHeader("Two-Year Service Agreement — Part I", "2 வருடப் பணி ஒப்பந்தம் — பகுதி I")}
 
-        <div style={{ padding: "18px 44px 10px 44px", flex: 1, display: "flex", flexDirection: "column" }}>
+        <div
+          style={{
+            padding: "16px 44px 10px 44px",
+            flex: 1,
+            display: "flex",
+            flexDirection: "column",
+            position: "relative",
+            zIndex: 2,
+          }}
+        >
           <div
             style={{
-              backgroundColor: "#0f2557",
+              background: "linear-gradient(135deg, #0b1f4d 0%, #163374 100%)",
               color: "#ffffff",
-              padding: "8px 14px",
-              borderRadius: "4px",
+              padding: "8.5px 15px",
+              borderRadius: "6px",
               borderBottom: "3px solid #c59b27",
-              marginBottom: "12px",
+              marginBottom: "11px",
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
@@ -715,19 +881,30 @@ export default function TeacherAgreementDocument({
                 : "TWO-YEAR SERVICE AGREEMENT (CLAUSES 01 – 06)"}
             </div>
             {isBilingual && (
-              <div style={{ fontSize: "9.5px", color: "#f3d87a", fontWeight: 700 }}>
+              <div style={{ fontSize: "9.5px", color: "#f8e396", fontWeight: 700 }}>
                 சரத்துகள் 01 – 06
               </div>
             )}
           </div>
 
-          <div style={{ fontSize: "9px", color: "#475569", marginBottom: "10px", lineHeight: 1.4 }}>
+          <div
+            style={{
+              fontSize: "9px",
+              color: "#334155",
+              marginBottom: "10px",
+              lineHeight: 1.45,
+              backgroundColor: "#f8fafc",
+              border: "1px solid #e2e8f0",
+              borderRadius: "5px",
+              padding: "6px 12px",
+            }}
+          >
             {showEn && (
               <span>
-                Between <strong>{ACADEMY_IDENTITY.name}</strong> (&ldquo;the Academy&rdquo;) and{" "}
-                <strong>{displayOrBlank(agreement.teacherFullName, "________________")}</strong> (Staff ID:{" "}
+                Between <strong style={{ color: "#0b1f4d" }}>{ACADEMY_IDENTITY.name}</strong> (&ldquo;the Academy&rdquo;) and{" "}
+                <strong style={{ color: "#0b1f4d" }}>{displayOrBlank(agreement.teacherFullName, "________________")}</strong> (Staff ID:{" "}
                 <strong style={{ fontFamily: "monospace" }}>{displayOrBlank(agreement.staffId, "________")}</strong>)
-                (&ldquo;the Teacher&rdquo;), effective from{" "}
+                (&ldquo;the Teacher&rdquo;), effective{" "}
                 <strong>{formatReadableDate(agreement.agreementStartDate)}</strong> to{" "}
                 <strong>{formatReadableDate(agreement.agreementEndDate)}</strong>.
               </span>
@@ -755,15 +932,25 @@ export default function TeacherAgreementDocument({
         className="a4-agreement-page shadow-xl border border-slate-200"
         style={{ ...pageShellStyle, ...pageTransformStyle }}
       >
+        {renderWatermark()}
         {renderRunningHeader("Two-Year Service Agreement — Part II", "2 வருடப் பணி ஒப்பந்தம் — பகுதி II")}
 
-        <div style={{ padding: "18px 44px 10px 44px", flex: 1, display: "flex", flexDirection: "column" }}>
+        <div
+          style={{
+            padding: "16px 44px 10px 44px",
+            flex: 1,
+            display: "flex",
+            flexDirection: "column",
+            position: "relative",
+            zIndex: 2,
+          }}
+        >
           <div
             style={{
-              backgroundColor: "#0f2557",
+              background: "linear-gradient(135deg, #0b1f4d 0%, #163374 100%)",
               color: "#ffffff",
-              padding: "8px 14px",
-              borderRadius: "4px",
+              padding: "8.5px 15px",
+              borderRadius: "6px",
               borderBottom: "3px solid #c59b27",
               marginBottom: "12px",
               display: "flex",
@@ -777,7 +964,7 @@ export default function TeacherAgreementDocument({
                 : "TWO-YEAR SERVICE AGREEMENT (CLAUSES 07 – 12)"}
             </div>
             {isBilingual && (
-              <div style={{ fontSize: "9.5px", color: "#f3d87a", fontWeight: 700 }}>
+              <div style={{ fontSize: "9.5px", color: "#f8e396", fontWeight: 700 }}>
                 சரத்துகள் 07 – 12
               </div>
             )}
@@ -794,20 +981,20 @@ export default function TeacherAgreementDocument({
               backgroundColor: "#f8fafc",
               border: "1px solid #cbd5e1",
               borderLeft: "4px solid #1d4ed8",
-              borderRadius: "4px",
-              fontSize: "8.8px",
+              borderRadius: "5px",
+              fontSize: "8.7px",
               color: "#334155",
-              lineHeight: 1.45,
+              lineHeight: 1.46,
             }}
           >
-            <div style={{ fontWeight: 800, color: "#0f2557", marginBottom: "2px" }}>
+            <div style={{ fontWeight: 800, color: "#0b1f4d", marginBottom: "2px" }}>
               Legal Review Notice{isBilingual ? " / சட்ட ஆலோசனைக் குறிப்பு" : ""}
             </div>
             {showEn && (
               <div>
                 This document is prepared as an editable administrative draft tailored to online education engagements
                 in Sri Lanka and is suitable for final review by a qualified Sri Lankan employment lawyer prior to
-                formal execution. Please ensure all blank figures and dates are verified before signing Page 4.
+                formal execution. Please verify all blank figures and dates before signing Page 4.
               </div>
             )}
             {showTa && (
@@ -829,28 +1016,38 @@ export default function TeacherAgreementDocument({
         className="a4-agreement-page shadow-xl border border-slate-200"
         style={{ ...pageShellStyle, ...pageTransformStyle }}
       >
+        {renderWatermark()}
         {renderRunningHeader("Acceptance, Execution & Witness Signatures", "ஒப்பந்த ஏற்பு மற்றும் சாட்சிக் கையொப்பங்கள்")}
 
-        <div style={{ padding: "24px 44px 12px 44px", flex: 1, display: "flex", flexDirection: "column" }}>
+        <div
+          style={{
+            padding: "22px 44px 12px 44px",
+            flex: 1,
+            display: "flex",
+            flexDirection: "column",
+            position: "relative",
+            zIndex: 2,
+          }}
+        >
           {/* Execution Title */}
           <div
             style={{
               textAlign: "center",
               padding: "11px 18px",
-              backgroundColor: "#0f2557",
+              background: "linear-gradient(135deg, #0b1f4d 0%, #163374 100%)",
               color: "#ffffff",
-              borderBottom: "4px solid #c59b27",
-              borderRadius: "4px",
+              borderBottom: "3.5px solid #c59b27",
+              borderRadius: "6px",
               marginBottom: "18px",
             }}
           >
-            <div style={{ fontFamily: FONT_SERIF, fontSize: "14px", fontWeight: 700, letterSpacing: "0.06em" }}>
+            <div style={{ fontFamily: FONT_SERIF, fontSize: "13.8px", fontWeight: 700, letterSpacing: "0.06em" }}>
               {lang === "ta"
                 ? "ஒப்பந்த ஏற்பு மற்றும் கையொப்பப் பக்கம்"
                 : "ACCEPTANCE, EXECUTION & WITNESS SIGNATURES"}
             </div>
             {isBilingual && (
-              <div style={{ fontSize: "10.5px", color: "#f3d87a", marginTop: "3px", fontWeight: 600 }}>
+              <div style={{ fontSize: "10.3px", color: "#f8e396", marginTop: "3px", fontWeight: 600 }}>
                 ஒப்பந்த ஏற்பு, அதிகாரப்பூர்வ கையொப்பங்கள் மற்றும் சாட்சி விபரங்கள்
               </div>
             )}
@@ -867,21 +1064,30 @@ export default function TeacherAgreementDocument({
               marginBottom: "22px",
             }}
           >
-            <div style={{ fontSize: "10px", fontWeight: 800, color: "#0f2557", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "5px" }}>
+            <div
+              style={{
+                fontSize: "9.8px",
+                fontWeight: 800,
+                color: "#0b1f4d",
+                textTransform: "uppercase",
+                letterSpacing: "0.05em",
+                marginBottom: "5px",
+              }}
+            >
               Declaration of Voluntary Acceptance{isBilingual ? " / மனமுவந்த ஏற்பு உறுதிமொழி" : ""}
             </div>
             {showEn && (
-              <p style={{ fontSize: "10px", lineHeight: 1.55, color: "#1e293b", margin: 0, textAlign: "justify" }}>
+              <p style={{ fontSize: "9.8px", lineHeight: 1.56, color: "#1e293b", margin: 0, textAlign: "justify" }}>
                 IN WITNESS WHEREOF, both parties confirm that they have carefully read, understood, and voluntarily
                 agreed to all terms, responsibilities, confidentiality obligations, payment arrangements, and clauses
                 (01 to 12) contained in this Appointment Letter and Two-Year Service Agreement (Ref:{" "}
-                <strong style={{ fontFamily: "monospace" }}>{agreement.referenceNumber}</strong>).
+                <strong style={{ fontFamily: "monospace", color: "#0b1f4d" }}>{agreement.referenceNumber}</strong>).
               </p>
             )}
             {showTa && (
               <p
                 style={{
-                  fontSize: "9.4px",
+                  fontSize: "9.2px",
                   lineHeight: 1.6,
                   color: "#334155",
                   margin: isBilingual ? "7px 0 0 0" : 0,
@@ -902,20 +1108,20 @@ export default function TeacherAgreementDocument({
             {/* Left: FOR THE ACADEMY */}
             <div
               style={{
-                border: "1.5px solid #0f2557",
-                borderRadius: "6px",
+                border: "1.5px solid #0b1f4d",
+                borderRadius: "8px",
                 padding: "16px 18px",
                 backgroundColor: "#ffffff",
                 display: "flex",
                 flexDirection: "column",
-                minHeight: "335px",
+                minHeight: "340px",
               }}
             >
               <div
                 style={{
-                  fontSize: "10.5px",
+                  fontSize: "10.3px",
                   fontWeight: 800,
-                  color: "#0f2557",
+                  color: "#0b1f4d",
                   borderBottom: "2px solid #c59b27",
                   paddingBottom: "5px",
                   marginBottom: "12px",
@@ -926,8 +1132,8 @@ export default function TeacherAgreementDocument({
                 For the Academy{showTa ? " / அகாடமி சார்பாக" : ""}
               </div>
 
-              <div style={{ fontSize: "10px", color: "#334155", lineHeight: 1.6, marginBottom: "12px" }}>
-                <div style={{ fontWeight: 800, color: "#0f2557" }}>{ACADEMY_IDENTITY.name}</div>
+              <div style={{ fontSize: "10px", color: "#334155", lineHeight: 1.65, marginBottom: "12px" }}>
+                <div style={{ fontWeight: 800, color: "#0b1f4d" }}>{ACADEMY_IDENTITY.name}</div>
                 <div>
                   <strong>Authorized Signatory:</strong> {agreement.directorName || ACADEMY_IDENTITY.director}
                 </div>
@@ -937,18 +1143,15 @@ export default function TeacherAgreementDocument({
                 </div>
               </div>
 
-              {/* Handwritten Signature Blank Space */}
-              <div style={{ marginTop: "24px", marginBottom: "16px" }}>
+              <div style={{ marginTop: "22px", marginBottom: "15px" }}>
                 <div style={{ height: "54px" }} />
-                <div style={{ borderTop: "1.2px solid #0f2557", paddingTop: "4px", fontSize: "9.2px", color: "#475569", fontWeight: 600 }}>
+                <div style={{ borderTop: "1.2px solid #0b1f4d", paddingTop: "4px", fontSize: "9.2px", color: "#475569", fontWeight: 600 }}>
                   Signature{showTa ? " / கையொப்பம்" : ""}
                 </div>
               </div>
 
-              <div style={{ marginBottom: "16px" }}>
-                <div style={{ fontSize: "9.2px", color: "#475569", fontWeight: 600 }}>
-                  Date{showTa ? " / தேதி" : ""}: &nbsp;____________________________
-                </div>
+              <div style={{ marginBottom: "15px", fontSize: "9.2px", color: "#475569", fontWeight: 600 }}>
+                Date{showTa ? " / தேதி" : ""}: &nbsp;____________________________
               </div>
 
               {/* Blank Official Seal Box — NEVER fake seal */}
@@ -957,7 +1160,7 @@ export default function TeacherAgreementDocument({
                   marginTop: "auto",
                   border: "1.5px dashed #94a3b8",
                   borderRadius: "6px",
-                  height: "88px",
+                  height: "90px",
                   display: "flex",
                   flexDirection: "column",
                   alignItems: "center",
@@ -969,7 +1172,7 @@ export default function TeacherAgreementDocument({
                   padding: "6px",
                 }}
               >
-                <div style={{ fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                <div style={{ fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.06em" }}>
                   Official Seal / Stamp
                 </div>
                 {showTa && <div style={{ fontSize: "8.2px", marginTop: "2px" }}>அதிகாரப்பூர்வ முத்திரை</div>}
@@ -980,17 +1183,17 @@ export default function TeacherAgreementDocument({
             <div
               style={{
                 border: "1.5px solid #1d4ed8",
-                borderRadius: "6px",
+                borderRadius: "8px",
                 padding: "16px 18px",
                 backgroundColor: "#ffffff",
                 display: "flex",
                 flexDirection: "column",
-                minHeight: "335px",
+                minHeight: "340px",
               }}
             >
               <div
                 style={{
-                  fontSize: "10.5px",
+                  fontSize: "10.3px",
                   fontWeight: 800,
                   color: "#1d4ed8",
                   borderBottom: "2px solid #c59b27",
@@ -1003,16 +1206,16 @@ export default function TeacherAgreementDocument({
                 Teacher Acceptance{showTa ? " / ஆசிரியர் ஏற்பு" : ""}
               </div>
 
-              <div style={{ fontSize: "10px", color: "#334155", lineHeight: 1.6, marginBottom: "12px" }}>
+              <div style={{ fontSize: "10px", color: "#334155", lineHeight: 1.65, marginBottom: "12px" }}>
                 <div>
                   <strong>Name:</strong>{" "}
-                  <span style={{ color: "#0f2557", fontWeight: 700 }}>
+                  <span style={{ color: "#0b1f4d", fontWeight: 700 }}>
                     {displayOrBlank(agreement.teacherFullName, "______________________")}
                   </span>
                 </div>
                 <div>
                   <strong>Staff ID:</strong>{" "}
-                  <span style={{ fontFamily: "monospace", fontWeight: 700, color: "#0f2557" }}>
+                  <span style={{ fontFamily: "monospace", fontWeight: 700, color: "#0b1f4d" }}>
                     {displayOrBlank(agreement.staffId, "__________________")}
                   </span>
                 </div>
@@ -1021,15 +1224,14 @@ export default function TeacherAgreementDocument({
                 </div>
               </div>
 
-              {/* Handwritten Signature Blank Space */}
-              <div style={{ marginTop: "24px", marginBottom: "16px" }}>
+              <div style={{ marginTop: "22px", marginBottom: "15px" }}>
                 <div style={{ height: "54px" }} />
                 <div style={{ borderTop: "1.2px solid #1d4ed8", paddingTop: "4px", fontSize: "9.2px", color: "#475569", fontWeight: 600 }}>
                   Teacher Signature{showTa ? " / ஆசிரியர் கையொப்பம்" : ""}
                 </div>
               </div>
 
-              <div style={{ marginBottom: "16px", fontSize: "9.2px", color: "#475569", fontWeight: 600 }}>
+              <div style={{ marginBottom: "15px", fontSize: "9.2px", color: "#475569", fontWeight: 600 }}>
                 Date{showTa ? " / தேதி" : ""}: &nbsp;____________________________
               </div>
 
@@ -1056,14 +1258,15 @@ export default function TeacherAgreementDocument({
           </div>
 
           {/* Witnesses Section */}
-          <div style={{ marginBottom: "12px" }}>
+          <div style={{ marginBottom: "10px" }}>
             <div
               style={{
-                backgroundColor: "#0f2557",
+                backgroundColor: "#0b1f4d",
                 color: "#ffffff",
-                padding: "6px 14px",
-                borderRadius: "4px",
-                fontSize: "10px",
+                padding: "6.5px 14px",
+                borderRadius: "5px",
+                borderBottom: "2px solid #c59b27",
+                fontSize: "9.8px",
                 fontWeight: 700,
                 letterSpacing: "0.06em",
                 textTransform: "uppercase",
@@ -1073,7 +1276,7 @@ export default function TeacherAgreementDocument({
               }}
             >
               <span>Witnesses{isBilingual ? " / சாட்சிகள்" : ""}</span>
-              <span style={{ color: "#f3d87a", fontSize: "9px" }}>Two Independent Witnesses</span>
+              <span style={{ color: "#f8e396", fontSize: "8.8px" }}>Two Independent Witnesses</span>
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "22px" }}>
@@ -1086,14 +1289,14 @@ export default function TeacherAgreementDocument({
                   style={{
                     border: "1px solid #cbd5e1",
                     borderTop: "3px solid #c59b27",
-                    borderRadius: "6px",
+                    borderRadius: "7px",
                     padding: "14px 16px",
                     backgroundColor: "#f8fafc",
                     fontSize: "9.5px",
                     color: "#334155",
                   }}
                 >
-                  <div style={{ fontWeight: 800, color: "#0f2557", marginBottom: "10px", fontSize: "10px" }}>
+                  <div style={{ fontWeight: 800, color: "#0b1f4d", marginBottom: "10px", fontSize: "10px" }}>
                     {w.labelEn}
                     {showTa ? ` / ${w.labelTa}` : ""}
                   </div>

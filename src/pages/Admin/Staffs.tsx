@@ -72,7 +72,7 @@ export default function Staffs() {
     const qrElement = document.getElementById(`qr-staff-${staffId}`);
     if (qrElement) {
       try {
-        const url = await toPng(qrElement, { pixelRatio: 3, backgroundColor: '#ffffff' });
+        const url = await toPng(qrElement, { pixelRatio: 3, backgroundColor: '#ffffff', skipFonts: true });
         const link = document.createElement("a");
         link.download = `${staffName}-qr.png`;
         link.href = url;
@@ -87,7 +87,7 @@ export default function Staffs() {
     const qrElement = document.getElementById(`qr-staff-${staffId}`);
     if (qrElement) {
       try {
-        const imgData = await toPng(qrElement, { pixelRatio: 3, backgroundColor: '#ffffff' });
+        const imgData = await toPng(qrElement, { pixelRatio: 3, backgroundColor: '#ffffff', skipFonts: true });
         const pdf = new jsPDF();
         pdf.addImage(imgData, "PNG", 10, 10, 100, 150);
         pdf.save(`${staffName}-qr.pdf`);

@@ -38,6 +38,7 @@ import {
   getTeacherAgreements,
   saveTeacherAgreements,
 } from "../../lib/db";
+import { resolveLogoDataUrl } from "../../lib/logoDataUrl";
 import {
   ACADEMY_IDENTITY,
   PAYMENT_MODEL_LABELS,
@@ -103,8 +104,9 @@ export default function TeacherAgreements() {
         );
         setAgreements(sorted);
         setStaffs(Array.isArray(staffList) ? staffList : []);
-        if (settings?.profileImage) {
-          setLogoSrc(settings.profileImage);
+        const resolvedLogo = await resolveLogoDataUrl(settings?.profileImage);
+        if (!cancelled) {
+          setLogoSrc(resolvedLogo);
         }
 
         const staffIdParam = searchParams.get("staffId");
@@ -341,7 +343,7 @@ export default function TeacherAgreements() {
         const dataUrl = await toPng(node, {
           pixelRatio: 2,
           backgroundColor: "#ffffff",
-          cacheBust: true,
+          skipFonts: true,
           width: 794,
           height: 1123,
         });
