@@ -87,7 +87,7 @@ interface CampaignCard {
 }
 
 const DEFAULT_GREETING =
-  "வணக்கம் பா! கீழே இருக்குற mic button-ஐ தட்டிட்டு தமிழில் பேசுங்க — நான் கேட்டுப் பதில் சொல்வேன்.";
+  "வணக்கம் சார்! கீழே இருக்குற mic button-ஐ தட்டிட்டு தமிழில் பேசுங்க — நான் கேட்டுப் பதில் சொல்வேன்.";
 
 const TABS: Array<{ id: AgentTab; label: string }> = [
   { id: "home", label: "முகப்பு" },
@@ -607,33 +607,33 @@ export default function AgaramAIAgent() {
     (q: string): string | null => {
       const low = q.toLowerCase().trim();
       if (/(மாணவர்கள்? எத்தனை|total students|how many students|மாணவர் எண்ணிக்கை)/.test(low)) {
-        return `இப்ப அகாடமில மொத்தம் ${stats.totalStudents} மாணவர்கள் பதிவாகி இருக்காங்க பா!`;
+        return `இப்ப அகாடமில மொத்தம் ${stats.totalStudents} மாணவர்கள் பதிவாகி இருக்காங்க சார்!`;
       }
       if (/(fees? pending|நிலுவை கட்டணம்|கட்டணம் பாக்கி|pending fees|கட்டாதவங்க)/.test(low)) {
         if (stats.pendingCount === 0) {
-          return "இப்ப எந்த மாணவருக்கும் கட்டண நிலுவை இல்லை பா — எல்லாரும் செலுத்திட்டாங்க!";
+          return "இப்ப எந்த மாணவருக்கும் கட்டண நிலுவை இல்லை சார் — எல்லாரும் செலுத்திட்டாங்க!";
         }
         const sample = stats.pendingFees
           .slice(0, 4)
           .map((f) => `${f.studentName || f.name || "மாணவர்"} (LKR ${f.amount || 0})`)
           .join(", ");
-        return `மொத்தம் ${stats.pendingCount} நிலுவை கட்டணங்கள் இருக்கு பா (LKR ${stats.totalPendingAmount.toLocaleString()}). முக்கியமா: ${sample}.`;
+        return `மொத்தம் ${stats.pendingCount} நிலுவை கட்டணங்கள் இருக்கு சார் (LKR ${stats.totalPendingAmount.toLocaleString()}). முக்கியமா: ${sample}.`;
       }
       if (/(கட்டண வசூல்|மொத்த கட்டணம்|paid fees|fee collection)/.test(low)) {
-        return `இப்ப வரை ${stats.paidCount} கட்டணங்கள் வசூலாகி இருக்கு பா — மொத்தம் LKR ${stats.totalPaidAmount.toLocaleString()}. நிலுவை: LKR ${stats.totalPendingAmount.toLocaleString()}.`;
+        return `இப்ப வரை ${stats.paidCount} கட்டணங்கள் வசூலாகி இருக்கு சார் — மொத்தம் LKR ${stats.totalPaidAmount.toLocaleString()}. நிலுவை: LKR ${stats.totalPendingAmount.toLocaleString()}.`;
       }
       if (/(இன்றைய வகுப்பு|இன்னைக்கு class|today.?s? class|inniki class)/.test(low)) {
         if (stats.todayClasses.length === 0) {
-          return "இன்று கால அட்டவணையில் வகுப்புகள் எதுவும் பதிவாகல பா. கால அட்டவணை tab-ல சேர்க்கலாம்.";
+          return "இன்று கால அட்டவணையில் வகுப்புகள் எதுவும் பதிவாகல சார். கால அட்டவணை tab-ல சேர்க்கலாம்.";
         }
         const list = stats.todayClasses
           .slice(0, 4)
           .map((t) => `${t.subject || t.title || "வகுப்பு"} ${t.time || t.startTime || ""}`.trim())
           .join(", ");
-        return `இன்று ${stats.todayClasses.length} வகுப்புகள் இருக்கு பா: ${list}.`;
+        return `இன்று ${stats.todayClasses.length} வகுப்புகள் இருக்கு சார்: ${list}.`;
       }
       if (/(இன்றைய வருகை|attendance report|today attendance|எத்தனை பேர் வந்தாங்க)/.test(low)) {
-        return `இன்று ${stats.todayAttCount} வருகை பதிவுகள் இருக்கு பா; அதுல ${stats.todayPresent} பேர் வந்திருக்காங்க.`;
+        return `இன்று ${stats.todayAttCount} வருகை பதிவுகள் இருக்கு சார்; அதுல ${stats.todayPresent} பேர் வந்திருக்காங்க.`;
       }
       // Check instant Tamil KB & conversational responses
       return localKbFallback(q);
@@ -713,13 +713,13 @@ export default function AgaramAIAgent() {
         if (res.ok && data?.text) {
           replyText = String(data.text).trim();
         } else {
-          replyText = data?.error || "இப்போது பதில் பெற முடியல பா. கொஞ்ச நேரத்துல மீண்டும் கேளுங்க.";
+          replyText = data?.error || "இப்போது பதில் பெற முடியல சார். கொஞ்ச நேரத்துல மீண்டும் கேளுங்க.";
         }
       } catch (err: any) {
         replyText =
           err?.name === "AbortError"
-            ? "கொஞ்சம் நேரம் எடுத்திருக்கு பா. கேள்வியைச் சுருக்கமா மீண்டும் கேளுங்க!"
-            : "இணைய இணைப்பில் சிறிய சிக்கல் பா. கொஞ்ச நேரத்துல மீண்டும் முயற்சிக்கலாம்!";
+            ? "கொஞ்சம் நேரம் எடுத்திருக்கு சார். கேள்வியைச் சுருக்கமா மீண்டும் கேளுங்க!"
+            : "இணைய இணைப்பில் சிறிய சிக்கல் சார். கொஞ்ச நேரத்துல மீண்டும் முயற்சிக்கலாம்!";
       } finally {
         window.clearTimeout(timeoutId);
       }
@@ -733,7 +733,7 @@ export default function AgaramAIAgent() {
   const startListeningOnce = useCallback(() => {
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRec) {
-      showToast("இந்த browser-இல் mic speech recognition இல்லை பா. Chrome அல்லது Edge பயன்படுத்துங்க.");
+      showToast("இந்த browser-இல் mic speech recognition இல்லை சார். Chrome அல்லது Edge பயன்படுத்துங்க.");
       setLiveActive(false);
       setMode("idle");
       return;
@@ -804,7 +804,7 @@ export default function AgaramAIAgent() {
     rec.onerror = (e: any) => {
       clearSilenceTimer();
       if (e?.error === "not-allowed" || e?.error === "service-not-allowed") {
-        showToast("Mic permission அனுமதி தேவை பா.");
+        showToast("Mic permission அனுமதி தேவை சார்.");
         setLiveActive(false);
         liveActiveRef.current = false;
         setMode("idle");
@@ -858,7 +858,7 @@ export default function AgaramAIAgent() {
     stopSpeechAndAudio();
     setLiveActive(true);
     liveActiveRef.current = true;
-    showToast("🎤 மைக் ஆன் — பேசுங்க பா!");
+    showToast("🎤 மைக் ஆன் — பேசுங்க சார்!");
     startListeningOnce();
   }, [showToast, startListeningOnce, stopSpeechAndAudio]);
 
@@ -903,7 +903,7 @@ export default function AgaramAIAgent() {
   }, [showToast, stopSpeechAndAudio]);
 
   const handleTestVoice = useCallback(() => {
-    speakTamil("வணக்கம் பா! நான் அகரம் AI Assistant. இப்ப என் குரல் தெளிவாகவும் இனிமையாகவும் கேக்குதா?");
+    speakTamil("வணக்கம் சார்! நான் அகரம் AI Assistant. இப்ப என் குரல் தெளிவாகவும் இனிமையாகவும் கேக்குதா?");
   }, [speakTamil]);
 
   // Cleanup on unmount
@@ -940,7 +940,7 @@ export default function AgaramAIAgent() {
 
   // Copy text helper
   const copyText = useCallback(
-    async (text: string, msg = "Copy ஆயிடுச்சு பா!") => {
+    async (text: string, msg = "Copy ஆயிடுச்சு சார்!") => {
       try {
         await navigator.clipboard.writeText(text);
         showToast(msg);

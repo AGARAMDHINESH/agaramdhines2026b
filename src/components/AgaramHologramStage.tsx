@@ -72,7 +72,7 @@ const THEME_BY_MODE: Record<
     borderClass: "border-amber-400/80 shadow-[0_0_50px_rgba(251,191,36,0.28)]",
     badgeBg: "bg-amber-500/20 border-amber-300/60",
     badgeText: "text-amber-200",
-    label: "👂 கேக்குறேன்… பேசுங்க பா",
+    label: "👂 கேக்குறேன்… பேசுங்க சார்",
   },
   thinking: {
     primary: "#a78bfa",
@@ -498,7 +498,7 @@ export default function AgaramHologramStage({
             </div>
 
             <h2 className="mt-3 text-3xl font-black tracking-tight text-white drop-shadow-[0_0_26px_rgba(56,189,248,0.65)] md:text-4xl">
-              {getGreetingHeading()} பா
+              {getGreetingHeading()} சார்
             </h2>
             <p className="mt-1.5 text-sm leading-relaxed text-sky-100/85 md:text-base">
               நான் <b className="text-amber-300">அகரம் தினேஷ் AI Assistant</b> — உடனடியாகத்
