@@ -37,7 +37,8 @@ import {
   ChevronRight,
   MessageCircle,
   Package,
-  Gamepad2
+  Gamepad2,
+  Sparkles
 } from "lucide-react";
 import WhatsAppIcon from "../../components/WhatsAppIcon";
 import LiveChat from "../../components/LiveChat";
@@ -99,6 +100,7 @@ export default function AdminDashboard() {
 
   const navItems = [
     { name: "Dashboard", path: "/admin", icon: <Home size={18} /> },
+    { name: "அகரம் AI ஏஜென்ட்", path: "/admin/ai-agent", icon: <Sparkles size={18} /> },
     { 
       name: "Students", 
       icon: <Users size={18} />,

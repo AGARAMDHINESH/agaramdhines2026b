@@ -12,6 +12,12 @@
     },
     "api/send-employee-confirmation.ts": {
       "maxDuration": 30
+    },
+    "api/agaram-agent/chat.ts": {
+      "maxDuration": 30
+    },
+    "api/agaram-agent/tts.ts": {
+      "maxDuration": 30
     }
   },
   "rewrites": [

@@ -1,0 +1,8 @@
+Build a Tamil voice AI agent web app for "Agaram Dhines Online Academy" (Sri Lanka, Grades 6-13 Tamil classes on Zoom).
+Design: premium dark navy + gold, a large glowing blue hologram digital-human face FIRST at the top, ONE small round mic button under it, no big buttons, no question chips, clean and beautiful, mobile + computer friendly.
+Voice: continuous Tamil conversation. Tap mic -> listen in Tamil (ta-IN) -> reply in Tamil speech (ta-IN voice) -> listen again automatically. Also a small type-to-ask box as fallback.
+Brain: Use Gemini API. System instruction: You are Agaram Assistant, speak simple friendly Tamil like a human, short natural replies, general conversation first, Tamil grammar/literature/culture and general knowledge, and academy help (classes, timetable, students, fees, attendance). Never invent fees/class times; if unknown, say you will check with sir. Disclose you are an AI assistant when asked.
+Pages below the face: Today/next class, Timetable, Students, Fees paid/pending, Attendance, Message drafts, Monthly report, Settings with links: LMS https://app-agaramdhines-lk.vercel.app/ , website agaramdhines.lk, YouTube @agaramdhines, WhatsApp 0778054232.
+Keep all UI text in Tamil. Make it installable like a phone app (PWA) with an "App Install" button.
+
+IMPORTANT - like the reference video: a hologram person you TALK with live. Use Gemini Live API for real-time voice conversation: user speaks Tamil, hologram listens, mouth moves while replying in Tamil voice, natural turn-taking, can interrupt. Face animates (eyes blink, mouth waveform) while speaking/listening.

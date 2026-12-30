@@ -71,6 +71,141 @@ input, textarea {
   background: #94a3b8;
 }
 
+/* Agaram Cinema-Grade Hologram AI Agent Stage Animations */
+@keyframes holo-levitate {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-7px) scale(1.018); }
+}
+@keyframes holo-talk-pulse {
+  0%, 100% { transform: translateY(-2px) scale(1.01); filter: brightness(1.08); }
+  50% { transform: translateY(-6px) scale(1.028); filter: brightness(1.22); }
+}
+@keyframes holo-scan-sweep {
+  0% { transform: translateY(-100%); opacity: 0; }
+  12% { opacity: 0.85; }
+  88% { opacity: 0.85; }
+  100% { transform: translateY(420%); opacity: 0; }
+}
+@keyframes holo-flicker {
+  0%, 96%, 100% { opacity: 1; }
+  97% { opacity: 0.9; }
+  98% { opacity: 0.98; }
+  99% { opacity: 0.92; }
+}
+@keyframes holo-sonar {
+  0% { transform: scale(0.76); opacity: 0.8; }
+  100% { transform: scale(1.58); opacity: 0; }
+}
+@keyframes holo-ring-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes holo-ring-spin-rev {
+  to { transform: rotate(-360deg); }
+}
+@keyframes holo-orbit-badge {
+  from { transform: rotate(0deg) translateX(132px) rotate(0deg); }
+  to { transform: rotate(360deg) translateX(132px) rotate(-360deg); }
+}
+@keyframes holo-eq-bounce {
+  0%, 100% { transform: scaleY(0.28); opacity: 0.5; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+@keyframes holo-eq-speak {
+  0% { transform: scaleY(0.32); }
+  25% { transform: scaleY(1.28); }
+  50% { transform: scaleY(0.54); }
+  75% { transform: scaleY(1.42); }
+  100% { transform: scaleY(0.45); }
+}
+@keyframes holo-beam-pulse {
+  0%, 100% { opacity: 0.48; transform: scaleX(0.96); }
+  50% { opacity: 0.78; transform: scaleX(1.04); }
+}
+@keyframes holo-mouth-glow {
+  0%, 100% { opacity: 0.25; transform: scale(0.9, 0.7); }
+  50% { opacity: 0.85; transform: scale(1.25, 1.55); }
+}
+@keyframes micpulse {
+  0%, 100% { box-shadow: 0 0 0 6px rgba(255, 190, 80, 0.16), 0 0 26px rgba(255, 170, 60, 0.65); }
+  50% { box-shadow: 0 0 0 14px rgba(255, 190, 80, 0.04), 0 0 42px rgba(255, 170, 60, 0.9); }
+}
+@keyframes callring {
+  0% { transform: scale(0.84); opacity: 0.95; }
+  100% { transform: scale(1.32); opacity: 0; }
+}
+
+.agaram-holo-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(110, 225, 255, 0.04) 0 1px, transparent 1px 3px);
+}
+.agaram-holo-avatar-float {
+  animation: holo-levitate 5.4s ease-in-out infinite, holo-flicker 8s linear infinite;
+}
+.agaram-holo-speaking .agaram-holo-avatar-float {
+  animation: holo-talk-pulse 0.72s ease-in-out infinite;
+}
+.agaram-holo-scanbar {
+  animation: holo-scan-sweep 3.8s linear infinite;
+}
+.agaram-holo-thinking .agaram-holo-scanbar {
+  animation-duration: 1.5s;
+}
+.agaram-holo-ring-cw {
+  animation: holo-ring-spin 22s linear infinite;
+}
+.agaram-holo-ring-ccw {
+  animation: holo-ring-spin-rev 15s linear infinite;
+}
+.agaram-holo-listening .agaram-holo-ring-cw,
+.agaram-holo-thinking .agaram-holo-ring-cw {
+  animation-duration: 4.2s;
+}
+.agaram-holo-speaking .agaram-holo-ring-cw {
+  animation-duration: 5.5s;
+}
+.agaram-holo-speaking .agaram-holo-ring-ccw {
+  animation-duration: 3.8s;
+}
+.agaram-holo-orbit-emblem {
+  animation: holo-orbit-badge 18s linear infinite;
+}
+.agaram-holo-listening .agaram-holo-orbit-emblem {
+  animation-duration: 6s;
+}
+.agaram-holo-thinking .agaram-holo-orbit-emblem {
+  animation-duration: 4s;
+}
+.agaram-holo-beam {
+  animation: holo-beam-pulse 3.6s ease-in-out infinite;
+}
+.agaram-holo-sonar-ring {
+  animation: holo-sonar 2.1s ease-out infinite;
+}
+.agaram-holo-eq-bar {
+  transform-origin: center;
+  animation: holo-eq-bounce 2.2s ease-in-out infinite;
+}
+.agaram-holo-speaking .agaram-holo-eq-bar {
+  animation: holo-eq-speak 0.52s ease-in-out infinite;
+}
+.agaram-holo-speaking .agaram-holo-mouth-aura {
+  animation: holo-mouth-glow 0.34s ease-in-out infinite;
+}
+.agaram-mic-pulse {
+  animation: micpulse 1.5s ease-in-out infinite;
+}
+.agaram-call-ring::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+  border: 2.5px solid rgba(255, 201, 60, 0.85);
+  animation: callring 1.1s ease-out infinite;
+}
+
 /* Official A4 Document Print Styles */
 @media print {
   @page {

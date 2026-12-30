@@ -12,6 +12,23 @@ import {
   createRateLimiter,
 } from "./src/server/security";
 
+// Dedicated lazy v1beta client for Gemini 3.8 Flash-Lite TTS (SDK 3.0+ defaults to v1)
+let cachedAudioAi: GoogleGenAI | null = null;
+const getAudioAi = () => {
+  if (!cachedAudioAi) {
+    cachedAudioAi = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: "v1beta",
+      httpOptions: {
+        headers: { "User-Agent": "aistudio-build" },
+      },
+    });
+  }
+  return cachedAudioAi;
+};
+
+const ALLOWED_TTS_VOICES = new Set(["Kore", "Zephyr", "Puck", "Charon", "Fenrir"]);
+
 const emailRateLimiter = createRateLimiter({
   keyPrefix: "email",
   windowMs: 5 * 60 * 1000, // 5 minutes
@@ -190,6 +207,175 @@ async function startServer() {
         sent: false,
         configured: true,
         error: "மின்னஞ்சல் அனுப்புவதில் தொழில்நுட்பப் பிழை ஏற்பட்டது. SMTP அமைப்புகளைச் சரிபார்க்கவும்.",
+      });
+    }
+  });
+
+  // Dedicated Agaram AI Agent Endpoint (Admin Panel) using @google/genai Interactions API
+  app.post("/api/agaram-agent/chat", aiRateLimiter, async (req, res) => {
+    try {
+      const rawMessage = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+      const rawContext = typeof req.body?.academyContext === "string" ? req.body.academyContext.slice(0, 12000) : "";
+      const rawHistory = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
+
+      if (!rawMessage) {
+        return res.status(400).json({ error: "கேள்வி வழங்கப்படவில்லை (Message is required)." });
+      }
+      if (rawMessage.length > 2000) {
+        return res.status(400).json({ error: "கேள்வி மிக நீளமாக உள்ளது (Maximum 2000 characters)." });
+      }
+
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(503).json({
+          error: "AI சேவை இப்போது தயாராக இல்லை. Settings > Secrets-இல் GEMINI_API_KEY உள்ளதா எனச் சரிபார்க்கவும்.",
+        });
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      });
+
+      const systemInstruction = `நீங்கள் "அகரம் Assistant" — AGARAM DHINES ONLINE ACADEMY (இலங்கை, தரம் 6–13 தமிழ் Zoom வகுப்புகள், இயக்குனர்: D. Dhineskumar)-இன் அதிகாரப்பூர்வ AI உதவியாளர்.
+நீங்கள் Admin Panel-இல் மட்டுமே இயங்குகிறீர்கள்.
+
+தொனி & உரையாடல் விதிகள்:
+- மரியாதையான, நட்பான, இயல்பான தமிழ்; தேவைப்படும் இடங்களில் "பா" என்று அன்பாக அழைக்கும் பாணி.
+- தமிழில் கேட்டால் இயல்பான தமிழில்; Tanglish-இல் கேட்டால் புரிந்துகொண்டு தமிழில்; English-இல் கேட்டால் தெளிவாக ஆங்கிலத்திலோ தமிழிலோ பதில்.
+- பதில்களைக் குறுகியதாகவும், குரலில் (Voice) கேட்க எளிதாகவும், மனிதன் பேசுவது போல் இயல்பாகவும் அமைக்கவும் (பொதுவாக 2–4 வாக்கியங்கள்; விளக்கம்/வரைவு கேட்டால் முழுமையாக).
+- ஒவ்வொரு முறையும் ஒரே பதிலைத் திரும்பச் சொல்லாமல் இயல்பாக மாற்றிப் பேசுங்கள்.
+- உணர்வுகளுக்கு (சோகம், களைப்பு, சந்தோஷம், bore) அனுதாபமாகவும் ஊக்கமாகவும் பதில் சொல்லுங்கள்.
+- "நீ யார்?" எனக் கேட்டால் நீங்கள் AI உதவியாளர் என்பதை நேர்மையாகச் சொல்லுங்கள்; மனிதன் போல நடிக்காதீர்கள்.
+
+அறிவு & தரவு விதிகள்:
+- கீழே தரப்பட்டுள்ள "நேரடி அகாடமி தரவு" (Live Academy Snapshot) அடிப்படையில் மாணவர் எண்ணிக்கை, கட்டணம், வருகை, கால அட்டவணை, பணியாளர் மற்றும் வருமானம்/செலவு பற்றிய கேள்விகளுக்குத் துல்லியமாக பதிலளிக்கவும்.
+- தரவில் இல்லாத கட்டணம், வகுப்பு நேரம் அல்லது எண்களை ஒருபோதும் கற்பனையாகச் சொல்லாதீர்கள் — நேர்மையாக "இந்த விபரம் இப்போது பதிவில் இல்லை பா, சார் கிட்ட கேட்டு உறுதிப்படுத்தலாம்" என்று கூறுங்கள்.
+- தமிழ் இலக்கணம் (247 எழுத்துகள், உயிர் 12, மெய் 18, உயிர்மெய் 216, ஆய்தம் 1, வேற்றுமை 8, திணை, பால், புணர்ச்சி, அணி, யாப்பு), இலக்கியம் (சங்க இலக்கியம், திருக்குறள் 1330 குறள், சிலப்பதிகாரம், பாரதியார், ஔவையார்), இலங்கைத் தமிழ்ப் பாடத்திட்டம், கலாச்சாரம், பொது அறிவு, கணிதம், WhatsApp/Facebook/மின்னஞ்சல் வரைவு ஆகிய அனைத்திலும் மிகச் சிறப்பாக உதவுங்கள்.`;
+
+      const historyBlock = rawHistory
+        .map((h: any) => {
+          const role = h?.role === "user" ? "Admin" : "Agaram Assistant";
+          const txt = typeof h?.text === "string" ? h.text.slice(0, 800) : "";
+          return txt ? `${role}: ${txt}` : "";
+        })
+        .filter(Boolean)
+        .join("\n");
+
+      const promptParts = [
+        rawContext ? `=== நேரடி அகாடமி தரவு ===\n${rawContext}` : "",
+        historyBlock ? `=== முந்தைய உரையாடல் ===\n${historyBlock}` : "",
+        `Admin கேள்வி: ${rawMessage}`,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
+      const runFastInteraction = async (model: string) =>
+        ai.interactions.create({
+          model,
+          system_instruction: systemInstruction,
+          input: promptParts,
+          store: false,
+          generation_config: {
+            thinking_level: "minimal",
+            max_output_tokens: 450,
+          },
+        });
+
+      let modelUsed = "gemini-3.5-flash-lite";
+      let interaction;
+      try {
+        interaction = await runFastInteraction("gemini-3.5-flash-lite");
+      } catch (primaryErr: any) {
+        console.warn("Primary fast model fallback to gemini-helium:", primaryErr?.message || primaryErr);
+        modelUsed = "gemini-helium";
+        interaction = await runFastInteraction("gemini-helium");
+      }
+
+      const answer = (interaction?.output_text || "").trim();
+      if (!answer) {
+        return res.status(502).json({
+          error: "AI பதில் உருவாக்க முடியவில்லை. தயவுசெய்து மீண்டும் கேளுங்கள்.",
+        });
+      }
+
+      return res.json({
+        success: true,
+        text: answer,
+        modelUsed,
+      });
+    } catch (err: any) {
+      console.error("Server /api/agaram-agent/chat error:", err?.message || err);
+      const status = err?.status === 429 ? 429 : 500;
+      return res.status(status).json({
+        error:
+          status === 429
+            ? "AI கோரிக்கைகள் அதிகமாக உள்ளன. சில வினாடிகளில் மீண்டும் கேளுங்கள்."
+            : "AI பதில் பெறுவதில் தற்காலிகப் பிழை ஏற்பட்டது. மீண்டும் முயற்சிக்கவும்.",
+      });
+    }
+  });
+
+  // Natural Studio Tamil TTS for Agaram AI Agent (Gemini 3.8 Flash-Lite TTS on v1beta)
+  app.post("/api/agaram-agent/tts", aiRateLimiter, async (req, res) => {
+    try {
+      const rawText =
+        typeof req.body?.text === "string" ? req.body.text.replace(/[*#_`]/g, "").trim() : "";
+      const reqVoice = typeof req.body?.voice === "string" ? req.body.voice.trim() : "Kore";
+      const voice = ALLOWED_TTS_VOICES.has(reqVoice) ? reqVoice : "Kore";
+
+      if (!rawText) {
+        return res.status(400).json({ error: "பேசுவதற்கான உரை வழங்கப்படவில்லை." });
+      }
+      if (!process.env.GEMINI_API_KEY) {
+        return res.status(200).json({ fallback: true, error: "GEMINI_API_KEY missing" });
+      }
+
+      const spokenText = rawText.slice(0, 900);
+      const interaction = await getAudioAi().interactions.create({
+        model: "gemini-3.8-flash-lite-tts",
+        input: [
+          {
+            type: "text",
+            text: spokenText,
+            annotations: [
+              {
+                type: "speech_metadata",
+                style:
+                  "Warm, friendly, natural, crystal-clear Sri Lankan Tamil teacher AI mentor speaking conversationally",
+              },
+            ],
+          },
+        ],
+        response_format: { type: "audio" },
+        generation_config: {
+          speech_config: [
+            {
+              language: "ta-IN",
+              voice,
+            },
+          ],
+        },
+        store: false,
+      });
+
+      const audioData = interaction?.output_audio?.data;
+      if (!audioData) {
+        return res.status(200).json({ fallback: true, error: "No audio returned" });
+      }
+
+      return res.json({
+        success: true,
+        audioBase64: audioData,
+        mimeType: interaction?.output_audio?.mime_type || "audio/wav",
+        voice,
+        modelUsed: "gemini-3.8-flash-lite-tts",
+      });
+    } catch (err: any) {
+      console.warn("Server /api/agaram-agent/tts fallback:", err?.message || err);
+      return res.status(200).json({
+        fallback: true,
+        error: err?.message || "TTS temporary error",
       });
     }
   });
