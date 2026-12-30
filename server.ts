@@ -12,12 +12,20 @@ import {
   createRateLimiter,
 } from "./src/server/security";
 
+const resolveGeminiApiKey = () =>
+  (
+    process.env.GEMINI_API_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    process.env.GOOGLE_GEMINI_API_KEY ||
+    ""
+  ).trim();
+
 // Dedicated lazy v1beta client for Gemini 3.8 Flash-Lite TTS (SDK 3.0+ defaults to v1)
 let cachedAudioAi: GoogleGenAI | null = null;
-const getAudioAi = () => {
+const getAudioAi = (apiKey: string) => {
   if (!cachedAudioAi) {
     cachedAudioAi = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
+      apiKey,
       apiVersion: "v1beta",
       httpOptions: {
         headers: { "User-Agent": "aistudio-build" },
@@ -102,7 +110,7 @@ async function startServer() {
   app.get("/api/health", (req, res) => {
     res.json({ 
       status: "ok", 
-      hasGeminiKey: !!process.env.GEMINI_API_KEY,
+      hasGeminiKey: Boolean(resolveGeminiApiKey()),
       timestamp: new Date().toISOString() 
     });
   });
@@ -225,10 +233,11 @@ async function startServer() {
         return res.status(400).json({ error: "கேள்வி மிக நீளமாக உள்ளது (Maximum 2000 characters)." });
       }
 
-      const apiKey = process.env.GEMINI_API_KEY;
+      const apiKey = resolveGeminiApiKey();
       if (!apiKey) {
         return res.status(503).json({
-          error: "AI சேவை இப்போது தயாராக இல்லை. Settings > Secrets-இல் GEMINI_API_KEY உள்ளதா எனச் சரிபார்க்கவும்.",
+          error:
+            "AI சேவை இப்போது தயாராக இல்லை. GEMINI_API_KEY இணைத்து Redeploy / Restart செய்யவும்.",
         });
       }
 
@@ -316,7 +325,16 @@ async function startServer() {
     }
   });
 
-  // Natural Studio Tamil TTS for Agaram AI Agent (Gemini 3.8 Flash-Lite TTS on v1beta)
+  // Natural Studio Tamil TTS: Azure ta-IN-PallaviNeural (500k free chars/mo) -> Gemini Kore fallback
+  let ttsCooldownUntil = 0;
+  const escapeXml = (str: string) =>
+    str
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+
   app.post("/api/agaram-agent/tts", aiRateLimiter, async (req, res) => {
     try {
       const rawText =
@@ -327,37 +345,95 @@ async function startServer() {
       if (!rawText) {
         return res.status(400).json({ error: "பேசுவதற்கான உரை வழங்கப்படவில்லை." });
       }
-      if (!process.env.GEMINI_API_KEY) {
-        return res.status(200).json({ fallback: true, error: "GEMINI_API_KEY missing" });
+      const spokenText = rawText.slice(0, 900);
+
+      // 1. Primary (Free 500,000 chars/month forever): Official Azure ta-IN-PallaviNeural female voice
+      const azureKey = (process.env.AZURE_SPEECH_KEY || "").trim();
+      const azureRegion = (process.env.AZURE_SPEECH_REGION || "").trim().replace(/[^a-z0-9-]/gi, "");
+      if (azureKey && azureRegion) {
+        const controller = new AbortController();
+        const azTimer = setTimeout(() => controller.abort(), 9000);
+        try {
+          const ssml = `<speak version="1.0" xml:lang="ta-IN"><voice name="ta-IN-PallaviNeural"><prosody rate="0%" pitch="0%">${escapeXml(
+            spokenText
+          )}</prosody></voice></speak>`;
+          const azResp = await fetch(
+            `https://${azureRegion}.tts.speech.microsoft.com/cognitiveservices/v1`,
+            {
+              method: "POST",
+              headers: {
+                "Ocp-Apim-Subscription-Key": azureKey,
+                "Content-Type": "application/ssml+xml",
+                "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3",
+                "User-Agent": "AgaramDhinesAcademy",
+              },
+              body: ssml,
+              signal: controller.signal,
+            }
+          );
+          if (azResp.ok) {
+            const buf = await azResp.arrayBuffer();
+            if (buf.byteLength > 0) {
+              return res.json({
+                success: true,
+                audioBase64: Buffer.from(buf).toString("base64"),
+                mimeType: "audio/mpeg",
+                voice: "ta-IN-PallaviNeural",
+                modelUsed: "azure-speech-f0",
+              });
+            }
+          }
+        } catch {
+          // Fall through cleanly to Gemini Kore fallback
+        } finally {
+          clearTimeout(azTimer);
+        }
       }
 
-      const spokenText = rawText.slice(0, 900);
-      const interaction = await getAudioAi().interactions.create({
-        model: "gemini-3.8-flash-lite-tts",
-        input: [
-          {
-            type: "text",
-            text: spokenText,
-            annotations: [
+      // 2. Fallback: Gemini 3.8 Flash-Lite TTS (Kore)
+      const apiKey = resolveGeminiApiKey();
+      if (!apiKey) {
+        return res.status(200).json({ fallback: true, error: "No TTS API key configured" });
+      }
+      if (Date.now() < ttsCooldownUntil) {
+        return res.status(200).json({
+          fallback: true,
+          rateLimited: true,
+          error: "TTS daily quota reached — using fast Tamil fallback.",
+        });
+      }
+
+      const interaction = await Promise.race([
+        getAudioAi(apiKey).interactions.create({
+          model: "gemini-3.8-flash-lite-tts",
+          input: [
+            {
+              type: "text",
+              text: spokenText,
+              annotations: [
+                {
+                  type: "speech_metadata",
+                  style:
+                    "Warm, friendly, natural, crystal-clear Sri Lankan Tamil teacher AI mentor speaking conversationally",
+                },
+              ],
+            },
+          ],
+          response_format: { type: "audio" },
+          generation_config: {
+            speech_config: [
               {
-                type: "speech_metadata",
-                style:
-                  "Warm, friendly, natural, crystal-clear Sri Lankan Tamil teacher AI mentor speaking conversationally",
+                language: "ta-IN",
+                voice,
               },
             ],
           },
-        ],
-        response_format: { type: "audio" },
-        generation_config: {
-          speech_config: [
-            {
-              language: "ta-IN",
-              voice,
-            },
-          ],
-        },
-        store: false,
-      });
+          store: false,
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("TTS_TIMEOUT")), 7500)
+        ),
+      ]);
 
       const audioData = interaction?.output_audio?.data;
       if (!audioData) {
@@ -372,10 +448,16 @@ async function startServer() {
         modelUsed: "gemini-3.8-flash-lite-tts",
       });
     } catch (err: any) {
-      console.warn("Server /api/agaram-agent/tts fallback:", err?.message || err);
+      const msg = String(err?.message || err || "");
+      const isQuota = err?.status === 429 || /429|rate limit|quota/i.test(msg);
+      if (isQuota) {
+        ttsCooldownUntil = Date.now() + 5 * 60 * 1000;
+      }
+      console.warn("Server /api/agaram-agent/tts fallback:", msg);
       return res.status(200).json({
         fallback: true,
-        error: err?.message || "TTS temporary error",
+        rateLimited: isQuota,
+        error: msg || "TTS temporary error",
       });
     }
   });

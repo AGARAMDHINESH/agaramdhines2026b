@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Mic, Settings, Volume2, VolumeX, Square, Play, Send, Hand, Sparkles } from "lucide-react";
+import { Mic, MicOff, Settings, Volume2, VolumeX, Square, Play, Send, Hand, Sparkles } from "lucide-react";
 
 export interface StageChatMessage {
   id: string;
@@ -19,11 +19,6 @@ interface AgaramHologramStageProps {
   inputText: string;
   isMuted: boolean;
   isLoading: boolean;
-  voices: SpeechSynthesisVoice[];
-  selectedVoiceURI: string;
-  aiVoiceName: string;
-  useNaturalTts: boolean;
-  hasTamilVoice: boolean;
   greetingPlaying: boolean;
   onInputChange: (val: string) => void;
   onAskSubmit: (text?: string) => void;
@@ -31,19 +26,8 @@ interface AgaramHologramStageProps {
   onStopAll: () => void;
   onToggleMute: () => void;
   onPlayGreeting: () => void;
-  onSelectVoice: (uri: string) => void;
-  onSelectAiVoice: (voice: string) => void;
-  onToggleNaturalTts: () => void;
   onTestVoice: () => void;
 }
-
-const NATURAL_AI_VOICES = [
-  { id: "Kore", label: "Kore — மென்மையான, தெளிவான தமிழ் ஆசான் (பரிந்துரை)" },
-  { id: "Zephyr", label: "Zephyr — உற்சாகமான, நட்பான குரல்" },
-  { id: "Puck", label: "Puck — இயல்பான, இனிமையான ஆண் குரல்" },
-  { id: "Charon", label: "Charon — அமைதியான, கம்பீரமான ஆண் குரல்" },
-  { id: "Fenrir", label: "Fenrir — ஆழமான ஆண் குரல்" },
-];
 
 const EQ_BARS = [
   14, 24, 34, 20, 42, 28, 18, 38, 26, 46, 22, 36, 30, 44, 20, 34, 26, 40, 18, 28, 22, 16,
@@ -121,11 +105,6 @@ export default function AgaramHologramStage({
   inputText,
   isMuted,
   isLoading,
-  voices,
-  selectedVoiceURI,
-  aiVoiceName,
-  useNaturalTts,
-  hasTamilVoice,
   greetingPlaying,
   onInputChange,
   onAskSubmit,
@@ -133,9 +112,6 @@ export default function AgaramHologramStage({
   onStopAll,
   onToggleMute,
   onPlayGreeting,
-  onSelectVoice,
-  onSelectAiVoice,
-  onToggleNaturalTts,
   onTestVoice,
 }: AgaramHologramStageProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -280,7 +256,7 @@ export default function AgaramHologramStage({
     <div className="space-y-3">
       {/* Cinema-Grade Holographic AI Mentor Stage */}
       <section
-        className={`agaram-holo-stage relative overflow-hidden rounded-[30px] border px-5 py-7 text-sky-50 shadow-[0_24px_70px_-18px_rgba(2,12,38,0.9)] transition-all duration-500 md:px-10 md:py-9 ${theme.borderClass} ${modeClass}`}
+        className={`agaram-holo-stage relative isolate overflow-hidden rounded-[30px] border px-5 py-7 text-sky-50 shadow-[0_24px_70px_-18px_rgba(2,12,38,0.9)] transition-all duration-500 md:px-10 md:py-9 ${theme.borderClass} ${modeClass}`}
         style={{
           background:
             "radial-gradient(640px 440px at 26% 45%, rgba(0, 175, 255, 0.24), transparent 65%), radial-gradient(520px 380px at 92% 95%, rgba(30, 64, 175, 0.34), transparent 65%), linear-gradient(130deg, #01040c 0%, #030d24 52%, #061b40 100%)",
@@ -290,13 +266,13 @@ export default function AgaramHologramStage({
         <canvas
           ref={canvasRef}
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full opacity-90"
+          className="pointer-events-none absolute inset-0 z-0 h-full w-full opacity-90"
         />
 
         {/* Subtle Corner Sci-Fi Framing Brackets */}
-        <div className="pointer-events-none absolute top-4 left-4 h-7 w-7 rounded-tl-lg border-t-2 border-l-2 border-cyan-400/50" />
-        <div className="pointer-events-none absolute bottom-4 left-4 h-7 w-7 rounded-bl-lg border-b-2 border-l-2 border-cyan-400/50" />
-        <div className="pointer-events-none absolute bottom-4 right-4 h-7 w-7 rounded-br-lg border-r-2 border-b-2 border-amber-300/50" />
+        <div className="pointer-events-none absolute top-4 left-4 z-10 h-7 w-7 rounded-tl-lg border-t-2 border-l-2 border-cyan-400/50" />
+        <div className="pointer-events-none absolute bottom-4 left-4 z-10 h-7 w-7 rounded-bl-lg border-b-2 border-l-2 border-cyan-400/50" />
+        <div className="pointer-events-none absolute bottom-4 right-4 z-10 h-7 w-7 rounded-br-lg border-r-2 border-b-2 border-amber-300/50" />
 
         {/* Top-right ⚙ Gear Button */}
         <button
@@ -304,14 +280,14 @@ export default function AgaramHologramStage({
           onClick={() => setSettingsOpen((prev) => !prev)}
           aria-label="குரல் settings"
           title="குரல் settings"
-          className={`absolute top-4 right-4 z-30 flex h-10 w-10 items-center justify-center rounded-full border border-cyan-300/45 bg-slate-950/70 text-cyan-200 backdrop-blur-md transition hover:border-amber-300 hover:bg-sky-900/80 ${
+          className={`absolute top-4 right-4 z-40 flex h-10 w-10 items-center justify-center rounded-full border border-cyan-300/45 bg-slate-950/70 text-cyan-200 backdrop-blur-md transition hover:border-amber-300 hover:bg-sky-900/80 ${
             settingsOpen ? "rotate-45 border-amber-300 text-amber-200" : ""
           }`}
         >
           <Settings className="h-5 w-5" />
         </button>
 
-        <div className="relative z-10 flex flex-col items-center gap-8 lg:flex-row lg:gap-12">
+        <div className="relative z-20 flex flex-col items-center gap-8 lg:flex-row lg:gap-12">
           {/* LEFT: Photorealistic Floating Hologram Digital Human + 3D Projector Pedestal */}
           <div className="relative flex w-full max-w-[350px] shrink-0 flex-col items-center">
             <div className="relative flex h-[340px] w-[340px] max-w-full items-center justify-center">
@@ -544,7 +520,7 @@ export default function AgaramHologramStage({
               )}
             </div>
 
-            {/* ONE Glowing Animated Round Mic Button + Live Status Pill */}
+            {/* Glowing Animated Round Mic Button + Clear Mic On/Off & Speed Pills */}
             <div className="mt-6 flex flex-col items-center gap-3">
               <div className="relative flex items-center justify-center">
                 {liveActive && (
@@ -557,23 +533,38 @@ export default function AgaramHologramStage({
                   type="button"
                   onClick={onToggleLiveMic}
                   aria-pressed={liveActive}
-                  aria-label="பேசத் தொடங்கு / Tap to talk"
-                  title="பேசத் தொடங்கு / Tap to talk"
+                  aria-label={liveActive ? "மைக் ஆஃப் செய் (Mic Off)" : "மைக் ஆன் செய் (Mic On)"}
+                  title={liveActive ? "மைக் ஆஃப் செய் (Mic Off)" : "மைக் ஆன் செய் (Mic On)"}
                   className={`relative z-10 flex h-16 w-16 items-center justify-center rounded-full border-2 transition hover:scale-105 active:scale-95 ${
                     liveActive
                       ? "agaram-mic-pulse border-amber-200 bg-gradient-to-br from-amber-400 to-orange-600 text-white"
-                      : "border-cyan-200/85 bg-gradient-to-br from-cyan-400/80 to-blue-700 text-white shadow-[0_0_0_7px_rgba(56,189,248,0.14),0_0_32px_rgba(56,189,248,0.6)]"
+                      : "border-cyan-200/85 bg-gradient-to-br from-slate-800/90 to-blue-900/90 text-cyan-100 shadow-[0_0_0_7px_rgba(56,189,248,0.12),0_0_28px_rgba(56,189,248,0.45)]"
                   }`}
                 >
-                  <Mic className="h-7 w-7" />
+                  {liveActive ? <Mic className="h-7 w-7" /> : <MicOff className="h-7 w-7" />}
                 </button>
               </div>
 
-              <div
-                aria-live="polite"
-                className={`rounded-full border px-4 py-1 text-xs font-bold backdrop-blur ${theme.badgeBg} ${theme.badgeText}`}
-              >
-                {liveActive && mode === "idle" ? "தொடர் உரையாடல் தயாராக உள்ளது" : theme.label}
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={onToggleLiveMic}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-bold backdrop-blur transition ${
+                    liveActive
+                      ? "border-amber-300/75 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
+                      : "border-cyan-300/40 bg-slate-900/70 text-cyan-100 hover:bg-sky-900/70"
+                  }`}
+                >
+                  {liveActive ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+                  Mic: {liveActive ? "On" : "Off"}
+                </button>
+
+                <div
+                  aria-live="polite"
+                  className={`rounded-full border px-3.5 py-1 text-xs font-bold backdrop-blur ${theme.badgeBg} ${theme.badgeText}`}
+                >
+                  {liveActive && mode === "idle" ? "தொடர் உரையாடல் இயக்கத்தில்" : theme.label}
+                </div>
               </div>
             </div>
 
@@ -611,6 +602,14 @@ export default function AgaramHologramStage({
                   </button>
                   <button
                     type="button"
+                    onClick={onTestVoice}
+                    className="inline-flex items-center gap-2 rounded-full bg-emerald-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow transition hover:bg-emerald-400"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    குரல் test
+                  </button>
+                  <button
+                    type="button"
                     onClick={onStopAll}
                     className="inline-flex items-center gap-2 rounded-full border border-rose-400/50 bg-rose-950/60 px-4 py-2 text-xs font-bold text-rose-100 hover:bg-rose-900"
                   >
@@ -619,97 +618,14 @@ export default function AgaramHologramStage({
                   </button>
                 </div>
 
-                {/* Natural Studio AI Tamil Voice Selector (Default) */}
-                <div className="space-y-2 rounded-xl border border-emerald-400/35 bg-emerald-950/35 p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold text-emerald-300">
-                      ✨ இயற்கை தமிழ் AI குரல் (மனிதக் குரல் போல)
-                    </span>
-                    <button
-                      type="button"
-                      onClick={onToggleNaturalTts}
-                      className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
-                        useNaturalTts
-                          ? "bg-emerald-500 text-slate-950"
-                          : "border border-slate-500 bg-slate-800 text-slate-200"
-                      }`}
-                    >
-                      {useNaturalTts ? "இயக்கத்தில் (On)" : "Browser குரல்"}
-                    </button>
-                  </div>
-
-                  {useNaturalTts && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        id="agaramAiVoiceSelect"
-                        value={aiVoiceName}
-                        onChange={(e) => onSelectAiVoice(e.target.value)}
-                        className="min-w-[210px] flex-1 rounded-full border border-emerald-300/50 bg-slate-900 px-3 py-1.5 text-xs text-sky-50 focus:border-amber-300 focus:outline-none"
-                      >
-                        {NATURAL_AI_VOICES.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.label}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={onTestVoice}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-emerald-400"
-                      >
-                        <Play className="h-3.5 w-3.5" />
-                        குரல் test
-                      </button>
-                    </div>
-                  )}
+                <div className="rounded-xl border border-emerald-400/35 bg-emerald-950/35 p-3 text-xs leading-relaxed text-emerald-100">
+                  <b className="text-emerald-300">நிலையான தமிழ் பெண் குரல்</b>{" "}
+                  இணைக்கப்பட்டுள்ளது — நீங்கள் எதையும் மாற்றத் தேவையில்லை.
                 </div>
-
-                {/* Browser Fallback Voice Selector */}
-                {!useNaturalTts && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <label htmlFor="agaramVoiceSelect" className="text-xs font-bold text-cyan-200">
-                      Browser குரல்:
-                    </label>
-                    <select
-                      id="agaramVoiceSelect"
-                      value={selectedVoiceURI}
-                      onChange={(e) => onSelectVoice(e.target.value)}
-                      className="min-w-[200px] flex-1 rounded-full border border-cyan-300/50 bg-slate-900 px-3 py-1.5 text-xs text-sky-50 focus:border-amber-300 focus:outline-none"
-                    >
-                      {voices.length === 0 && <option value="">குரல்கள் ஏற்றப்படுகின்றன…</option>}
-                      {voices.map((v) => {
-                        const isTa = /^ta/i.test(v.lang) || /tamil/i.test(v.name);
-                        return (
-                          <option key={v.voiceURI} value={v.voiceURI}>
-                            {isTa ? "★ தமிழ் — " : ""}
-                            {v.name} ({v.lang})
-                          </option>
-                        );
-                      })}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={onTestVoice}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-cyan-300/40 bg-sky-900/70 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-sky-800"
-                    >
-                      <Play className="h-3.5 w-3.5" />
-                      குரல் test
-                    </button>
-                  </div>
-                )}
-
-                {!useNaturalTts && !hasTamilVoice && voices.length > 0 && (
-                  <div className="rounded-xl border border-amber-400/70 bg-amber-950/60 p-3 text-xs leading-relaxed text-amber-100">
-                    <b className="text-amber-300">உங்கள் சாதனத்தில் தமிழ் குரல் இல்லை பா</b> —
-                    மேலே உள்ள <b>“இயற்கை தமிழ் AI குரல்”</b>-ஐ On பண்ணினா உடனே தெளிவான தமிழ் குரல்
-                    கிடைக்கும்!
-                  </div>
-                )}
 
                 <div className="rounded-xl border border-cyan-400/35 bg-sky-950/50 p-3 text-xs leading-relaxed text-sky-100/90">
                   <b className="text-amber-300">என் குரல் / My voice:</b> “என் குரலில் வணக்கம்”
-                  button அழுத்தினால் நீங்க record பண்ணின உண்மையான குரல் ஒலிக்கும். மற்ற பதில்கள்
-                  இயற்கை தமிழ் AI குரலில் பேசும்.
+                  button அழுத்தினால் நீங்க record பண்ணின உண்மையான குரல் ஒலிக்கும்.
                 </div>
               </div>
             )}

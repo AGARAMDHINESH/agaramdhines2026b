@@ -138,6 +138,7 @@ input, textarea {
   content: "";
   position: absolute;
   inset: 0;
+  z-index: 0;
   pointer-events: none;
   background: repeating-linear-gradient(0deg, rgba(110, 225, 255, 0.04) 0 1px, transparent 1px 3px);
 }

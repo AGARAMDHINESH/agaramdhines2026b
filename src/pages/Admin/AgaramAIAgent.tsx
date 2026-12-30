@@ -105,9 +105,45 @@ const TABS: Array<{ id: AgentTab; label: string }> = [
 const WEEK_DAYS_TA = ["ஞா", "தி", "செ", "பு", "வி", "வெ", "சா"];
 const WEEK_DAYS_EN = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const LINKS_STORAGE_KEY = "agaram_agent_links_v16";
-const VOICE_STORAGE_KEY = "agaram_agent_voice_v16";
+const LOCKED_TTS_VOICE = "Kore";
 const ENQUIRIES_STORAGE_KEY = "agaram_agent_enquiries_v16";
 const CALL_CHECKLIST_KEY = "agaram_agent_call_checklist_v16";
+
+function voiceScore(v: SpeechSynthesisVoice): number {
+  let s = 0;
+  const name = v.name || "";
+  const lang = v.lang || "";
+  if (/^ta[-_]/i.test(lang) || /^ta$/i.test(lang)) s += 100;
+  if (/tamil/i.test(name)) s += 60;
+  if (/valluvar|pallavi|kural|selvi|anbu/i.test(name)) s += 40;
+  if (/natural|neural|online/i.test(name)) s += 10;
+  if (v.localService) s += 3;
+  return s;
+}
+
+function isTamilVoice(v: SpeechSynthesisVoice): boolean {
+  return voiceScore(v) >= 60;
+}
+
+function pickBestTamilVoice(
+  list: SpeechSynthesisVoice[],
+  preferredURI?: string
+): SpeechSynthesisVoice | null {
+  if (preferredURI) {
+    const saved = list.find((v) => v.voiceURI === preferredURI);
+    if (saved && isTamilVoice(saved)) return saved;
+  }
+  let best: SpeechSynthesisVoice | null = null;
+  let bestScore = 0;
+  for (const v of list) {
+    const sc = voiceScore(v);
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = v;
+    }
+  }
+  return bestScore >= 60 ? best : null;
+}
 
 const CALL_CHECKLIST_STEPS = [
   { id: "c1", title: "1. Pending மாணவர் பட்டியல் சரிபாருங்க", desc: "கட்டணம் செலுத்தாத மாணவர்கள் மற்றும் பெற்றோர் எண்களை உறுதிப்படுத்துங்க." },
@@ -161,30 +197,6 @@ export default function AgaramAIAgent() {
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [greetingPlaying, setGreetingPlaying] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-
-  // Voice list state
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>(() => {
-    try {
-      return localStorage.getItem(VOICE_STORAGE_KEY) || "";
-    } catch {
-      return "";
-    }
-  });
-  const [aiVoiceName, setAiVoiceName] = useState<string>(() => {
-    try {
-      return localStorage.getItem("agaram_agent_ai_voice_v16") || "Kore";
-    } catch {
-      return "Kore";
-    }
-  });
-  const [useNaturalTts, setUseNaturalTts] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem("agaram_agent_natural_tts_v16") !== "off";
-    } catch {
-      return true;
-    }
-  });
 
   // PWA install prompt
   const [installPrompt, setInstallPrompt] = useState<any>(null);
@@ -272,14 +284,13 @@ export default function AgaramAIAgent() {
   const greetingAudioRef = useRef<HTMLAudioElement | null>(null);
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const ttsCacheRef = useRef<Map<string, string>>(new Map());
+  const ttsCooldownUntilRef = useRef(0);
+  const ttsQuotaNotifiedRef = useRef(false);
+  const silenceTimerRef = useRef<number | null>(null);
   const liveActiveRef = useRef(false);
   const isMutedRef = useRef(false);
   const autoSpeakRef = useRef(true);
   const isBusyRef = useRef(false);
-  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
-  const selectedVoiceRef = useRef(selectedVoiceURI);
-  const aiVoiceNameRef = useRef(aiVoiceName);
-  const useNaturalTtsRef = useRef(useNaturalTts);
   const messagesRef = useRef(messages);
   const campaignTimerRef = useRef<number | null>(null);
 
@@ -292,15 +303,6 @@ export default function AgaramAIAgent() {
   useEffect(() => {
     autoSpeakRef.current = autoSpeak;
   }, [autoSpeak]);
-  useEffect(() => {
-    selectedVoiceRef.current = selectedVoiceURI;
-  }, [selectedVoiceURI]);
-  useEffect(() => {
-    aiVoiceNameRef.current = aiVoiceName;
-  }, [aiVoiceName]);
-  useEffect(() => {
-    useNaturalTtsRef.current = useNaturalTts;
-  }, [useNaturalTts]);
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
@@ -322,39 +324,13 @@ export default function AgaramAIAgent() {
     return () => window.removeEventListener("beforeinstallprompt", handler);
   }, []);
 
-  // Load & sort voices (Tamil voices first)
+  // Warm up browser voices list silently for offline Tamil-only fallback
   useEffect(() => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    const loadVoices = () => {
-      const list = window.speechSynthesis.getVoices().slice();
-      list.sort((a, b) => {
-        const aTa = /^ta/i.test(a.lang) || /tamil/i.test(a.name) ? 0 : 1;
-        const bTa = /^ta/i.test(b.lang) || /tamil/i.test(b.name) ? 0 : 1;
-        if (aTa !== bTa) return aTa - bTa;
-        return a.name.localeCompare(b.name);
-      });
-      setVoices(list);
-      voicesRef.current = list;
-      if (!selectedVoiceRef.current && list.length > 0) {
-        const firstTa = list.find((v) => /^ta/i.test(v.lang) || /tamil/i.test(v.name));
-        const pick = firstTa || list[0];
-        if (pick) {
-          setSelectedVoiceURI(pick.voiceURI);
-          selectedVoiceRef.current = pick.voiceURI;
-        }
-      }
-    };
-    loadVoices();
-    window.speechSynthesis.onvoiceschanged = loadVoices;
-    return () => {
-      window.speechSynthesis.onvoiceschanged = null;
-    };
+    try {
+      window.speechSynthesis.getVoices();
+    } catch {}
   }, []);
-
-  const hasTamilVoice = useMemo(
-    () => voices.some((v) => /^ta/i.test(v.lang) || /tamil/i.test(v.name)),
-    [voices]
-  );
 
   // Load live academy data
   const loadAcademyData = useCallback(async () => {
@@ -483,37 +459,65 @@ export default function AgaramAIAgent() {
 
   const startListeningOnceRef = useRef<() => void>(() => {});
 
+  // Offline safety fallback: ONLY speaks if the device genuinely has a Tamil voice (never speaks gibberish in English/other language)
   const speakBrowserFallback = useCallback(
     (cleaned: string, onComplete?: () => void) => {
       if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        setMode(liveActiveRef.current ? "listening" : "idle");
         onComplete?.();
         return;
       }
-      const utter = new SpeechSynthesisUtterance(cleaned);
-      const chosen = voicesRef.current.find((v) => v.voiceURI === selectedVoiceRef.current);
-      if (chosen) {
-        utter.voice = chosen;
-        utter.lang = chosen.lang || "ta-IN";
-      } else {
-        utter.lang = "ta-IN";
+      const synth = window.speechSynthesis;
+      const chosen = pickBestTamilVoice(synth.getVoices());
+      if (!chosen) {
+        setMode(liveActiveRef.current ? "listening" : "idle");
+        onComplete?.();
+        return;
       }
-      utter.rate = 0.96;
+      const spoken = cleaned.replace(/[•\n]+/g, ". ").replace(/\s+/g, " ").trim();
+      if (!spoken) {
+        setMode(liveActiveRef.current ? "listening" : "idle");
+        onComplete?.();
+        return;
+      }
+
+      if (synth.paused) {
+        try {
+          synth.resume();
+        } catch {}
+      }
+
+      const utter = new SpeechSynthesisUtterance(spoken);
+      utter.voice = chosen;
+      utter.lang = chosen.lang || "ta-IN";
+      utter.rate = 0.95;
       utter.pitch = 1.0;
 
-      utter.onstart = () => setMode("speaking");
-      utter.onend = () => {
+      let finished = false;
+      const startedAt = Date.now();
+      const finish = () => {
+        if (finished) return;
+        finished = true;
         setMode(liveActiveRef.current ? "listening" : "idle");
         onComplete?.();
       };
-      utter.onerror = () => {
-        setMode("idle");
-        onComplete?.();
-      };
-      window.speechSynthesis.speak(utter);
+
+      utter.onstart = () => setMode("speaking");
+      utter.onend = finish;
+      utter.onerror = finish;
+      setMode("speaking");
+      synth.speak(utter);
+
+      window.setTimeout(() => {
+        if (!finished && !synth.speaking && Date.now() - startedAt > 700) {
+          finish();
+        }
+      }, 900);
     },
     []
   );
 
+  // Single locked natural Tamil female voice (Kore via Gemini 3.8 Flash-Lite TTS)
   const speakTamil = useCallback(
     async (text: string, onComplete?: () => void) => {
       if (isMutedRef.current) {
@@ -527,68 +531,75 @@ export default function AgaramAIAgent() {
         return;
       }
 
-      // Use natural studio Tamil AI voice (Gemini 3.8 Flash-Lite TTS) when enabled
-      if (useNaturalTtsRef.current) {
-        const voice = aiVoiceNameRef.current || "Kore";
-        const cacheKey = `${voice}::${cleaned.slice(0, 350)}`;
-        const playDataUrl = (dataUrl: string) => {
-          const audio = new Audio(dataUrl);
-          ttsAudioRef.current = audio;
-          setMode("speaking");
-          audio.onended = () => {
-            ttsAudioRef.current = null;
-            setMode(liveActiveRef.current ? "listening" : "idle");
-            onComplete?.();
-          };
-          audio.onerror = () => {
-            ttsAudioRef.current = null;
-            speakBrowserFallback(cleaned, onComplete);
-          };
-          audio.play().catch(() => {
-            ttsAudioRef.current = null;
-            speakBrowserFallback(cleaned, onComplete);
-          });
+      const cacheKey = `${LOCKED_TTS_VOICE}::${cleaned.slice(0, 350)}`;
+      const playDataUrl = (dataUrl: string) => {
+        const audio = new Audio(dataUrl);
+        ttsAudioRef.current = audio;
+        setMode("speaking");
+        audio.onended = () => {
+          ttsAudioRef.current = null;
+          setMode(liveActiveRef.current ? "listening" : "idle");
+          onComplete?.();
         };
+        audio.onerror = () => {
+          ttsAudioRef.current = null;
+          speakBrowserFallback(cleaned, onComplete);
+        };
+        audio.play().catch(() => {
+          ttsAudioRef.current = null;
+          speakBrowserFallback(cleaned, onComplete);
+        });
+      };
 
-        const cached = ttsCacheRef.current.get(cacheKey);
-        if (cached) {
-          playDataUrl(cached);
-          return;
-        }
+      const cached = ttsCacheRef.current.get(cacheKey);
+      if (cached) {
+        playDataUrl(cached);
+        return;
+      }
 
-        const controller = new AbortController();
-        const tid = window.setTimeout(() => controller.abort(), 12000);
-        try {
-          const res = await fetch("/api/agaram-agent/tts", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: controller.signal,
-            body: JSON.stringify({ text: cleaned, voice }),
-          });
-          const data = await res.json();
-          if (res.ok && data?.success && data?.audioBase64) {
-            const mime = data.mimeType || "audio/wav";
-            const dataUrl = `data:${mime};base64,${data.audioBase64}`;
-            if (ttsCacheRef.current.size > 24) {
-              const firstKey = ttsCacheRef.current.keys().next().value;
-              if (firstKey) ttsCacheRef.current.delete(firstKey);
-            }
-            ttsCacheRef.current.set(cacheKey, dataUrl);
-            if (!isMutedRef.current) {
-              playDataUrl(dataUrl);
-              return;
-            }
+      if (Date.now() < ttsCooldownUntilRef.current) {
+        speakBrowserFallback(cleaned, onComplete);
+        return;
+      }
+
+      const controller = new AbortController();
+      const tid = window.setTimeout(() => controller.abort(), 8500);
+      try {
+        const res = await fetch("/api/agaram-agent/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({ text: cleaned, voice: LOCKED_TTS_VOICE }),
+        });
+        const data = await res.json();
+        if (res.ok && data?.success && data?.audioBase64) {
+          const mime = data.mimeType || "audio/wav";
+          const dataUrl = `data:${mime};base64,${data.audioBase64}`;
+          if (ttsCacheRef.current.size > 30) {
+            const firstKey = ttsCacheRef.current.keys().next().value;
+            if (firstKey) ttsCacheRef.current.delete(firstKey);
           }
-        } catch {
-          // Graceful fallback to browser speech below
-        } finally {
-          window.clearTimeout(tid);
+          ttsCacheRef.current.set(cacheKey, dataUrl);
+          if (!isMutedRef.current) {
+            playDataUrl(dataUrl);
+            return;
+          }
+        } else if (data?.rateLimited) {
+          ttsCooldownUntilRef.current = Date.now() + 5 * 60 * 1000;
+          if (!ttsQuotaNotifiedRef.current) {
+            ttsQuotaNotifiedRef.current = true;
+            showToast("AI குரல் இன்றைய இலவச வரம்பை எட்டிவிட்டது (10/நாள்).");
+          }
         }
+      } catch {
+        // Offline / temporary failure -> Tamil-only fallback
+      } finally {
+        window.clearTimeout(tid);
       }
 
       speakBrowserFallback(cleaned, onComplete);
     },
-    [speakBrowserFallback, stopSpeechAndAudio]
+    [showToast, speakBrowserFallback, stopSpeechAndAudio]
   );
 
   // Instant 0ms live-academy & KB matcher so common queries never wait for network
@@ -668,7 +679,7 @@ export default function AgaramAIAgent() {
         if (liveActiveRef.current || autoSpeakRef.current) {
           speakTamil(replyText, () => {
             if (liveActiveRef.current) {
-              window.setTimeout(() => startListeningOnceRef.current(), 220);
+              window.setTimeout(() => startListeningOnceRef.current(), 80);
             }
           });
         } else {
@@ -718,7 +729,7 @@ export default function AgaramAIAgent() {
     [academyContext, inputText, speakTamil, tryInstantReply]
   );
 
-  // Continuous hands-free SpeechRecognition setup
+  // Continuous hands-free SpeechRecognition setup with fast silence endpointing
   const startListeningOnce = useCallback(() => {
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRec) {
@@ -726,6 +737,10 @@ export default function AgaramAIAgent() {
       setLiveActive(false);
       setMode("idle");
       return;
+    }
+    if (silenceTimerRef.current) {
+      window.clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
     }
     try {
       recognitionRef.current?.stop();
@@ -738,20 +753,56 @@ export default function AgaramAIAgent() {
     recognitionRef.current = rec;
 
     let finalText = "";
+    let latestInterim = "";
+    let sent = false;
+
+    const clearSilenceTimer = () => {
+      if (silenceTimerRef.current) {
+        window.clearTimeout(silenceTimerRef.current);
+        silenceTimerRef.current = null;
+      }
+    };
+
+    const dispatchNow = () => {
+      if (sent) return;
+      const spoken = (finalText || latestInterim).trim();
+      if (!spoken) return;
+      sent = true;
+      clearSilenceTimer();
+      setTranscript("");
+      try {
+        rec.stop();
+      } catch {}
+      askAgent(spoken);
+    };
+
     rec.onstart = () => {
       setMode("listening");
       setTranscript("");
     };
     rec.onresult = (e: any) => {
       let interim = "";
+      let gotFinal = false;
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const piece = e.results[i][0]?.transcript || "";
-        if (e.results[i].isFinal) finalText += piece + " ";
-        else interim += piece;
+        if (e.results[i].isFinal) {
+          finalText += piece + " ";
+          gotFinal = true;
+        } else {
+          interim += piece;
+        }
       }
-      setTranscript((finalText + interim).trim());
+      latestInterim = (finalText + interim).trim();
+      setTranscript(latestInterim);
+
+      // Fast endpointing: reply right after user pauses instead of waiting ~2s for Chrome timeout
+      clearSilenceTimer();
+      if (latestInterim) {
+        silenceTimerRef.current = window.setTimeout(dispatchNow, gotFinal ? 380 : 900);
+      }
     };
     rec.onerror = (e: any) => {
+      clearSilenceTimer();
       if (e?.error === "not-allowed" || e?.error === "service-not-allowed") {
         showToast("Mic permission அனுமதி தேவை பா.");
         setLiveActive(false);
@@ -760,14 +811,17 @@ export default function AgaramAIAgent() {
       }
     };
     rec.onend = () => {
-      const spoken = finalText.trim();
+      clearSilenceTimer();
+      if (sent) return;
+      const spoken = (finalText || latestInterim).trim();
       if (spoken) {
+        sent = true;
         setTranscript("");
         askAgent(spoken);
       } else if (liveActiveRef.current && !isBusyRef.current) {
         window.setTimeout(() => {
           if (liveActiveRef.current && !isBusyRef.current) startListeningOnceRef.current();
-        }, 400);
+        }, 250);
       } else if (!isBusyRef.current) {
         setMode("idle");
       }
@@ -785,6 +839,10 @@ export default function AgaramAIAgent() {
   }, [startListeningOnce]);
 
   const handleToggleLiveMic = useCallback(() => {
+    if (silenceTimerRef.current) {
+      window.clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
     if (liveActiveRef.current) {
       setLiveActive(false);
       liveActiveRef.current = false;
@@ -794,15 +852,21 @@ export default function AgaramAIAgent() {
       stopSpeechAndAudio();
       setMode("idle");
       setTranscript("");
+      showToast("🔇 மைக் ஆஃப் செய்யப்பட்டது");
       return;
     }
     stopSpeechAndAudio();
     setLiveActive(true);
     liveActiveRef.current = true;
+    showToast("🎤 மைக் ஆன் — பேசுங்க பா!");
     startListeningOnce();
-  }, [startListeningOnce, stopSpeechAndAudio]);
+  }, [showToast, startListeningOnce, stopSpeechAndAudio]);
 
   const handleStopAll = useCallback(() => {
+    if (silenceTimerRef.current) {
+      window.clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
     setLiveActive(false);
     liveActiveRef.current = false;
     try {
@@ -838,41 +902,14 @@ export default function AgaramAIAgent() {
     });
   }, [showToast, stopSpeechAndAudio]);
 
-  const handleSelectVoice = useCallback((uri: string) => {
-    setSelectedVoiceURI(uri);
-    selectedVoiceRef.current = uri;
-    try {
-      localStorage.setItem(VOICE_STORAGE_KEY, uri);
-    } catch {}
-  }, []);
-
-  const handleSelectAiVoice = useCallback((voice: string) => {
-    setAiVoiceName(voice);
-    aiVoiceNameRef.current = voice;
-    try {
-      localStorage.setItem("agaram_agent_ai_voice_v16", voice);
-    } catch {}
-  }, []);
-
-  const handleToggleNaturalTts = useCallback(() => {
-    setUseNaturalTts((prev) => {
-      const next = !prev;
-      useNaturalTtsRef.current = next;
-      try {
-        localStorage.setItem("agaram_agent_natural_tts_v16", next ? "on" : "off");
-      } catch {}
-      showToast(next ? "✨ இயற்கை தமிழ் AI குரல் இயக்கப்பட்டது!" : "Browser குரல் தேர்வு செய்யப்பட்டது.");
-      return next;
-    });
-  }, [showToast]);
-
   const handleTestVoice = useCallback(() => {
-    speakTamil("வணக்கம் பா! நான் அகரம் AI Assistant. இப்ப என் குரல் இயல்பாகவும் தெளிவாகவும் கேக்குதா?");
+    speakTamil("வணக்கம் பா! நான் அகரம் AI Assistant. இப்ப என் குரல் தெளிவாகவும் இனிமையாகவும் கேக்குதா?");
   }, [speakTamil]);
 
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      if (silenceTimerRef.current) window.clearTimeout(silenceTimerRef.current);
       try {
         recognitionRef.current?.stop();
       } catch {}
@@ -1319,11 +1356,6 @@ export default function AgaramAIAgent() {
         inputText={inputText}
         isMuted={isMuted}
         isLoading={isLoading}
-        voices={voices}
-        selectedVoiceURI={selectedVoiceURI}
-        aiVoiceName={aiVoiceName}
-        useNaturalTts={useNaturalTts}
-        hasTamilVoice={hasTamilVoice}
         greetingPlaying={greetingPlaying}
         onInputChange={setInputText}
         onAskSubmit={askAgent}
@@ -1337,9 +1369,6 @@ export default function AgaramAIAgent() {
           });
         }}
         onPlayGreeting={handlePlayGreeting}
-        onSelectVoice={handleSelectVoice}
-        onSelectAiVoice={handleSelectAiVoice}
-        onToggleNaturalTts={handleToggleNaturalTts}
         onTestVoice={handleTestVoice}
       />
 

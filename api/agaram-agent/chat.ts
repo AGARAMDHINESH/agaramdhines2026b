@@ -49,10 +49,16 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return sendJson(res, 400, { error: "கேள்வி மிக நீளமாக உள்ளது (Maximum 2000 characters)." });
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = (
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.GOOGLE_GEMINI_API_KEY ||
+      ""
+    ).trim();
     if (!apiKey) {
       return sendJson(res, 503, {
-        error: "AI சேவை இப்போது தயாராக இல்லை. GEMINI_API_KEY இணைக்கப்பட்டுள்ளதா எனச் சரிபார்க்கவும்.",
+        error:
+          "AI சேவை இப்போது தயாராக இல்லை. Vercel → Settings → Environment Variables-இல் GEMINI_API_KEY சேர்த்து Redeploy செய்யவும்.",
       });
     }
 
