@@ -53,7 +53,8 @@ import {
   getTimeTable,
   getZoomLinks,
   saveAttendance,
-  saveStudents,
+  addStudentsBatch,
+  updateStudentsBatch,
 } from "../../lib/db";
 
 type AgentTab =
@@ -996,30 +997,33 @@ export default function AgaramAIAgent() {
     if (!lmsPreview.length) return;
     setLmsImporting(true);
     try {
-      const updated = [...students];
+      const updates: Array<{ id: string | number; patch: Record<string, any> }> = [];
+      const toAdd: any[] = [];
       let added = 0;
       let modified = 0;
       for (const rec of lmsPreview) {
         if (rec.status === "duplicate") continue;
         if (rec.status === "update" && rec.matchId) {
-          const idx = updated.findIndex((s) => String(s.id) === String(rec.matchId));
-          if (idx >= 0) {
-            updated[idx] = {
-              ...updated[idx],
-              name: rec.name || updated[idx].name,
-              fullName: rec.name || updated[idx].fullName,
-              grade: rec.className || updated[idx].grade,
-              phone: rec.phone || updated[idx].phone,
-              mobile: rec.phone || updated[idx].mobile,
-              parentName: rec.parent || updated[idx].parentName,
-              school: rec.school || updated[idx].school,
-              email: rec.email || updated[idx].email,
-              monthlyFee: rec.fee || updated[idx].monthlyFee,
-            };
+          const existing = students.find((s) => String(s.id) === String(rec.matchId));
+          if (existing) {
+            updates.push({
+              id: existing.id,
+              patch: {
+                name: rec.name || existing.name,
+                fullName: rec.name || existing.fullName,
+                grade: rec.className || existing.grade,
+                phone: rec.phone || existing.phone,
+                mobile: rec.phone || existing.mobile,
+                parentName: rec.parent || existing.parentName,
+                school: rec.school || existing.school,
+                email: rec.email || existing.email,
+                monthlyFee: rec.fee || existing.monthlyFee,
+              },
+            });
             modified++;
           }
         } else {
-          updated.push({
+          toAdd.push({
             id: `stu_csv_${Date.now()}_${added}`,
             name: rec.name,
             fullName: rec.name,
@@ -1035,8 +1039,14 @@ export default function AgaramAIAgent() {
           added++;
         }
       }
-      await saveStudents(updated);
-      setStudents(updated);
+      if (updates.length > 0) {
+        await updateStudentsBatch(updates);
+      }
+      if (toAdd.length > 0) {
+        await addStudentsBatch(toAdd);
+      }
+      const refreshed = await getStudents();
+      setStudents(refreshed);
       setLmsPreview([]);
       showToast(`சேமிக்கப்பட்டது: ${added} புதியவர், ${modified} புதுப்பிக்கப்பட்டோர்!`);
     } catch {

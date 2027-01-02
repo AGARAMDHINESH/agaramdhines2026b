@@ -14,7 +14,8 @@ import {
   FormSubmission, 
   SRI_LANKA_DISTRICTS, 
   getStudents, 
-  saveStudents,
+  upsertStudent,
+  updateStudentFields,
   getAdminSettings,
   syncDatabaseWithCloud,
   extractSubmissionFields
@@ -375,21 +376,12 @@ export default function AdminForms() {
 
       if (existing) {
         // Update existing student with new data rather than creating a duplicate record
-        const updatedStudents = allStudents.map((s: any) => {
-          if (s.id === existing.id) {
-            return {
-              ...s,
-              phone: disp.phone || s.phone,
-              email: disp.email || s.email,
-              grade: disp.grade || s.grade,
-              district: disp.district || s.district,
-              updatedAt: new Date().toISOString()
-            };
-          }
-          return s;
+        await updateStudentFields(existing.id, {
+          phone: disp.phone || existing.phone,
+          email: disp.email || existing.email,
+          grade: disp.grade || existing.grade,
+          district: disp.district || existing.district,
         });
-
-        await saveStudents(updatedStudents);
 
         // Update submission status
         const updatedSubs = submissions.map(s => s.id === sub.id ? { ...s, status: 'enrolled' as const } : s);
@@ -420,8 +412,7 @@ export default function AdminForms() {
         zoomBlocked: false
       };
 
-      const updatedStudents = [newStudent, ...allStudents];
-      await saveStudents(updatedStudents);
+      await upsertStudent(newStudent);
 
       // Update submission status
       const updatedSubs = submissions.map(s => s.id === sub.id ? { ...s, status: 'enrolled' as const } : s);

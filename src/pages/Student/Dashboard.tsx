@@ -60,7 +60,7 @@ import { toPng } from "html-to-image";
 import jsPDF from "jspdf";
 import RecordingSection, { deduplicateCourses, areSubjectsMatching, doesItemMatchGrade, doesItemMatchStudentSubjects, normalizeGradeString, getCanonicalSubjectCategory, filterSubjectsForStudentGrade, isSubjectValidForGrade } from "../../components/RecordingSection";
 
-import { getCourses, getCourseMaterials, getZoomLinks, isZoomLinkExpired, formatZoomLinkRemaining, getYoutubeLinks, getFees, getAttendance, upsertAttendanceRecord, recordAttendanceLeave, getLocalDateKey, normalizeAttendanceDate, isGradeMatching, getClassLinks, getCourseWebsiteLinks, getHomework, getStaffs, getTimeTable, getStudents, saveStudents, getAdminSettings, getClasses, getExamMarks, saveExamMarks, getWebPosts, getStudentMenuLabels, DEFAULT_STUDENT_MENU_LABELS, StudentMenuLabels, getTermExams, getExamSubmissions, saveExamSubmissions, getParcelDeliveries, updateParcelDelivery, ParcelDelivery, getStudentTermMarkEntries, StudentTermMarkEntry } from "../../lib/db";
+import { getCourses, getCourseMaterials, getZoomLinks, isZoomLinkExpired, formatZoomLinkRemaining, getYoutubeLinks, getFees, getAttendance, upsertAttendanceRecord, recordAttendanceLeave, getLocalDateKey, normalizeAttendanceDate, isGradeMatching, getClassLinks, getCourseWebsiteLinks, getHomework, getStaffs, getTimeTable, getStudents, updateStudentFields, getAdminSettings, getClasses, getExamMarks, saveExamMarks, getWebPosts, getStudentMenuLabels, DEFAULT_STUDENT_MENU_LABELS, StudentMenuLabels, getTermExams, getExamSubmissions, saveExamSubmissions, getParcelDeliveries, updateParcelDelivery, ParcelDelivery, getStudentTermMarkEntries, StudentTermMarkEntry } from "../../lib/db";
 import { areRollNumbersMatching } from "../../lib/rollUtils";
 import { formatEmbedUrl } from "../Admin/TermExam";
 import { getUserSession, saveUserSession, clearUserSession } from "../../lib/authSession";
@@ -1074,11 +1074,7 @@ export default function StudentDashboard() {
       const reader = new FileReader();
       reader.onloadend = async () => {
         const base64String = reader.result as string;
-        const students = await getStudents();
-        const updatedStudents = students.map((s: any) => 
-          s.id === studentData.id ? { ...s, image: base64String } : s
-        );
-        await saveStudents(updatedStudents);
+        await updateStudentFields(studentData.id, { image: base64String });
         setProfileImage(base64String);
         studentData.image = base64String;
       };

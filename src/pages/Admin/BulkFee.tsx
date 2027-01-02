@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { 
   getStudents, 
-  saveStudents, 
+  updateStudentsBatch,
   getFees, 
   saveFees, 
   getClasses, 
@@ -481,17 +481,17 @@ export default function BulkFee() {
       await saveFees(updatedFees);
       setExistingFees(updatedFees);
 
-      // Unblock zoom access automatically for all paid students
-      const allStudents = await getStudents();
-      const paidStudentIds = new Set(selectedRows.map(r => String(r.matchedStudent.id || r.matchedStudent.student_id)));
-      const updatedStudents = allStudents.map(s => {
-        const sId = String(s.id || s.student_id);
-        if (paidStudentIds.has(sId)) {
-          return { ...s, zoomBlocked: false };
-        }
-        return s;
-      });
-      await saveStudents(updatedStudents);
+      // Unblock zoom access automatically ONLY for paid students
+      const paidStudentIds: string[] = Array.from(
+        new Set<string>(
+          selectedRows
+            .map((r) => String(r.matchedStudent.id || r.matchedStudent.student_id || '').trim())
+            .filter(Boolean)
+        )
+      );
+      const updatedStudents = await updateStudentsBatch(
+        paidStudentIds.map((id) => ({ id, patch: { zoomBlocked: false } }))
+      );
       setStudents(updatedStudents);
 
       // Record batch result for immediate report/print

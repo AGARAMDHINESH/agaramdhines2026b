@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { getStudents, saveStudents, getClasses } from "../../lib/db";
+import { getStudents, updateStudentsBatch, getClasses } from "../../lib/db";
 
 export default function PromoteStudents() {
   const [students, setStudents] = useState<any[]>([]);
@@ -46,11 +46,9 @@ export default function PromoteStudents() {
     }
 
     if (window.confirm(`Are you sure you want to promote ${selectedIds.length} students to ${toClass}?`)) {
-      const updatedStudents = students.map((s) =>
-        selectedIds.includes(s.id) ? { ...s, grade: toClass } : s
-      );
-      await saveStudents(updatedStudents);
-      setStudents(updatedStudents);
+      const updates = selectedIds.map((id) => ({ id, patch: { grade: toClass } }));
+      const freshlySynced = await updateStudentsBatch(updates);
+      setStudents(freshlySynced);
       setSelectedIds([]);
       setFromClass("");
       setToClass("");

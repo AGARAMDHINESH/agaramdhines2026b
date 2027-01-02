@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { getStudents, saveStudents, getFees, getClasses, getAdminSettings, getSubjects } from "../../lib/db";
+import { getStudents, updateStudentFields, updateStudentsBatch, getFees, getClasses, getAdminSettings, getSubjects } from "../../lib/db";
 import { Search, X, ExternalLink, CheckCircle, FileText, Download, Printer, Trash2, Copy, Image as ImageIcon, Share2, Plus, ShieldCheck, ShieldAlert, Lock, Unlock } from "lucide-react";
 import WhatsAppIcon from "../../components/WhatsAppIcon";
 import { toPng, toBlob } from 'html-to-image';
@@ -307,11 +307,7 @@ export default function FeeDefaulters() {
       return;
     }
     try {
-      const allStudents = await getStudents();
-      const updated = allStudents.map((s: any) => 
-        selectedIds.includes(s.id) ? { ...s, zoomBlocked: false } : s
-      );
-      await saveStudents(updated);
+      await updateStudentsBatch(selectedIds.map((id) => ({ id, patch: { zoomBlocked: false } })));
       setDefaulters(prev => prev.map(s => selectedIds.includes(s.id) ? { ...s, zoomBlocked: false } : s));
       alert(`தேர்ந்தெடுக்கப்பட்ட ${selectedIds.length} மாணவர்களின் அணுகல் வெற்றிகரமாக செயல்படுத்தப்பட்டது (Zoom / E-Learning Activated)!`);
     } catch (err: any) {
@@ -328,11 +324,7 @@ export default function FeeDefaulters() {
       return;
     }
     try {
-      const allStudents = await getStudents();
-      const updated = allStudents.map((s: any) => 
-        selectedIds.includes(s.id) ? { ...s, zoomBlocked: true } : s
-      );
-      await saveStudents(updated);
+      await updateStudentsBatch(selectedIds.map((id) => ({ id, patch: { zoomBlocked: true } })));
       setDefaulters(prev => prev.map(s => selectedIds.includes(s.id) ? { ...s, zoomBlocked: true } : s));
       alert(`தேர்ந்தெடுக்கப்பட்ட ${selectedIds.length} மாணவர்களின் அணுகல் தடை செய்யப்பட்டது (Blocked)!`);
     } catch (err: any) {
@@ -342,11 +334,7 @@ export default function FeeDefaulters() {
 
   const handleToggleSingleZoom = async (studentId: string, currentBlocked: boolean) => {
     try {
-      const allStudents = await getStudents();
-      const updated = allStudents.map((s: any) => 
-        s.id === studentId ? { ...s, zoomBlocked: !currentBlocked } : s
-      );
-      await saveStudents(updated);
+      await updateStudentFields(studentId, { zoomBlocked: !currentBlocked });
       setDefaulters(prev => prev.map(s => s.id === studentId ? { ...s, zoomBlocked: !currentBlocked } : s));
     } catch (err: any) {
       alert("Error: " + err.message);

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { Outlet, useNavigate, useLocation } from "react-router-dom";
 import { signOut } from "firebase/auth";
 import { auth } from "../../lib/firebase";
-import { getAdminSettings } from "../../lib/db";
+import { getAdminSettings, ensureWeeklyStudentBackup } from "../../lib/db";
 import { getUserSession, clearUserSession } from "../../lib/authSession";
 import PopupAnnouncement from "../../components/PopupAnnouncement";
 import { useChatNotifications } from "../../hooks/useChatNotifications";
@@ -96,6 +96,9 @@ export default function AdminDashboard() {
     getAdminSettings().then(data => {
       if (data) setAdminSettings(data);
     });
+
+    // Silently ensure a read-only weekly backup snapshot exists (runs only if >= 7 days old)
+    ensureWeeklyStudentBackup().catch(() => {});
   }, [navigate]);
 
   const navItems = [
@@ -192,6 +195,11 @@ export default function AdminDashboard() {
         { name: "Live Chat", path: "/admin/live-chat" },
         { name: "Chatbot Settings", path: "/admin/chatbot-settings" },
       ]
+    },
+    { 
+      name: "வாட்ஸ்அப் ஆட்டோமேஷன்", 
+      path: "/admin/whatsapp-automation", 
+      icon: <WhatsAppIcon size={18} /> 
     },
     { 
       name: "பார்சல் & டியூட் விநியோகம்", 

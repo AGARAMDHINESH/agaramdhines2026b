@@ -45,6 +45,7 @@ import {
   DEFAULT_DRIVE_FOLDER_URL, 
   extractDriveFolderId 
 } from "../../lib/googleDriveBackup";
+import WeeklyStudentBackupCard from "../../components/WeeklyStudentBackupCard";
 
 const BACKUP_MODULES = [
   {
@@ -641,6 +642,9 @@ export default function Settings() {
           </div>
         </form>
       </div>
+
+      {/* Weekly Auto Student Backup & Strict Data Protection Lock */}
+      <WeeklyStudentBackupCard />
 
       {/* Date & Path Based Backup & Restore System */}
       <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 md:p-8">

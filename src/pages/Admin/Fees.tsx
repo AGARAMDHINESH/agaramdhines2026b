@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
-import { getStudents, getFees, saveFees, saveStudents, getClasses, getAdminSettings } from "../../lib/db";
+import { getStudents, getFees, saveFees, updateStudentFields, updateStudentsBatch, getClasses, getAdminSettings } from "../../lib/db";
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -692,11 +692,10 @@ export default function Fees() {
         return;
       }
       try {
-        const updatedStudents = allStudents.map(s => 
-          selectedUnpaidStudents.includes(s.id) ? { ...s, zoomBlocked: true } : s
+        const updatedStudents = await updateStudentsBatch(
+          selectedUnpaidStudents.map((id) => ({ id, patch: { zoomBlocked: true } }))
         );
         setAllStudents(updatedStudents);
-        await saveStudents(updatedStudents);
         alert("Zoom access blocked for selected students.");
         setSelectedUnpaidStudents([]);
       } catch (error: any) {
@@ -706,11 +705,8 @@ export default function Fees() {
 
     const handleUnblockZoom = async (studentId: string) => {
       try {
-        const updatedStudents = allStudents.map(s => 
-          s.id === studentId ? { ...s, zoomBlocked: false } : s
-        );
+        const updatedStudents = await updateStudentFields(studentId, { zoomBlocked: false });
         setAllStudents(updatedStudents);
-        await saveStudents(updatedStudents);
         alert("Zoom access allowed for this student.");
       } catch (error: any) {
         alert("Error unblocking zoom: " + error.message);

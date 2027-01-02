@@ -1,0 +1,6 @@
+{
+  "name": "WhatsApp Marketing & Automation Platform",
+  "description": "A comprehensive self-hostable WhatsApp automation panel with Cloud API integration, bulk messaging, trigger-based flows, template builder, contact manager, analytics dashboard, and self-hosting instructions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

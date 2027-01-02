@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { getStudents, saveStudents, getStaffs, saveStaffs, getAdminSettings, saveAdminSettings } from "../lib/db";
+import { getStudents, updateStudentFields, getStaffs, saveStaffs, getAdminSettings, saveAdminSettings } from "../lib/db";
 import { CheckCircle, XCircle, ArrowRight, KeyRound, Mail, Lock } from "lucide-react";
 
 export default function ResetPassword() {
@@ -92,10 +92,9 @@ export default function ResetPassword() {
     try {
       if (userType === 'student') {
         const students = await getStudents();
-        const studentIndex = students.findIndex((s: any) => s.username === userId || s.id === userId);
-        if (studentIndex !== -1) {
-          students[studentIndex].password = newPassword;
-          await saveStudents(students);
+        const targetStudent = students.find((s: any) => s.username === userId || s.id === userId);
+        if (targetStudent?.id) {
+          await updateStudentFields(targetStudent.id, { password: newPassword });
         }
       } else if (userType === 'staff') {
         const staffs = await getStaffs();

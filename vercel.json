@@ -18,8 +18,29 @@
     },
     "api/agaram-agent/tts.ts": {
       "maxDuration": 30
+    },
+    "api/whatsapp/status.ts": {
+      "maxDuration": 10
+    },
+    "api/whatsapp/send.ts": {
+      "maxDuration": 30
+    },
+    "api/htgwa/incoming.ts": {
+      "maxDuration": 15
+    },
+    "api/htgwa/inbox.ts": {
+      "maxDuration": 15
+    },
+    "api/backup/weekly.ts": {
+      "maxDuration": 30
     }
   },
+  "crons": [
+    {
+      "path": "/api/backup/weekly",
+      "schedule": "0 2 * * 0"
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/edu-games/(.*)",

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { getStudents, saveStudents, deleteStudent, deleteMultipleStudents, getClasses, getAdminSettings, getSubjects, sanitizeSubjectList, areSubjectsMatching, isGradeMatching } from "../../lib/db";
+import { getStudents, upsertStudent, updateStudentFields, updateStudentsBatch, addStudentsBatch, deleteStudent, deleteMultipleStudents, getClasses, getAdminSettings, getSubjects, sanitizeSubjectList, areSubjectsMatching, isGradeMatching } from "../../lib/db";
 import { isSubjectValidForGrade, getCanonicalSubjectCategory } from "../../components/RecordingSection";
 import { createUserWithEmailAndPassword } from "firebase/auth";
 import { secondaryAuth } from "../../lib/firebase";
@@ -602,7 +602,7 @@ ${videoZoomUrl}
       
       setUpdateProgress(70);
       
-      await saveStudents(updatedStudents);
+      await upsertStudent(newStudent);
       const freshlySynced = await getStudents();
       setStudents(freshlySynced);
       
@@ -660,8 +660,15 @@ ${videoZoomUrl}
         });
       }
       
+      const editTargetId = matched
+        ? String(currentStudents.find((s: any) => s.id && String(s.id).trim().toLowerCase() === targetId)?.id || editingStudentId)
+        : String(editingStudentId || "STU" + Math.floor(100000 + Math.random() * 900000));
       setUpdateProgress(70);
-      await saveStudents(updatedStudents);
+      await upsertStudent({
+        ...formData,
+        rollNo: cleanRollNo,
+        id: editTargetId
+      });
       const freshlySynced = await getStudents();
       setStudents(freshlySynced);
       
@@ -687,7 +694,7 @@ ${videoZoomUrl}
         s.id === student.id ? { ...s, zoomBlocked: !s.zoomBlocked } : s
       );
       setStudents(updatedStudents);
-      await saveStudents(updatedStudents);
+      await updateStudentFields(student.id, { zoomBlocked: !student.zoomBlocked });
     } catch (error: any) {
       console.error("Error updating student:", error);
       alert("Error updating student: " + error.message);
@@ -718,8 +725,22 @@ ${videoZoomUrl}
         return s;
       });
 
-      await saveStudents(updatedStudents);
-      setStudents(updatedStudents);
+      const batchUpdates = allStudents
+        .filter((s: any) => bulkSubjectData.studentIds.includes(s.id))
+        .map((s: any) => {
+          let updatedSubjects = [...(s.subjects || [])];
+          if (bulkSubjectData.action === 'add') {
+            if (!updatedSubjects.includes(bulkSubjectData.subject)) {
+              updatedSubjects.push(bulkSubjectData.subject);
+            }
+          } else if (bulkSubjectData.action === 'remove') {
+            updatedSubjects = updatedSubjects.filter(sub => sub !== bulkSubjectData.subject);
+          }
+          return { id: s.id, patch: { subjects: updatedSubjects, enrolledClasses: updatedSubjects } };
+        });
+
+      const freshlySynced = await updateStudentsBatch(batchUpdates);
+      setStudents(freshlySynced);
       alert(`Applied subject ${bulkSubjectData.action} to ${bulkSubjectData.studentIds.length} students.`);
       setShowBulkSubjectModal(false);
     } catch(err) {
@@ -1066,9 +1087,8 @@ ${videoZoomUrl}
         }
 
         if (newStudents.length > 0) {
-          const updatedStudents = [...students, ...newStudents];
-          setStudents(updatedStudents);
-          await saveStudents(updatedStudents);
+          const freshlySynced = await addStudentsBatch(newStudents);
+          setStudents(freshlySynced);
         }
 
         alert(`Import complete! Successfully added: ${addedCount}, Errors: ${errorCount}`);

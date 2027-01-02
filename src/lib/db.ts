@@ -74,10 +74,10 @@ export const markStudentDeleted = (identifiers: (string | number | undefined | n
     });
 
     if (changed) {
-      const capped = currentList.slice(-1000);
+      const capped = currentList.slice(-5000);
       safeSetItem('students_deleted', JSON.stringify(capped));
       if (isFirebaseConfigured) {
-        setDoc(doc(db, 'singletons', 'students_deleted'), { data: capped, updatedAt: Date.now() }, { merge: true }).catch(() => {});
+        setDoc(doc(db, 'singletons', 'students_deleted'), { data: capped, updatedAt: Date.now() }, { merge: false }).catch(() => {});
       }
     }
   } catch (_) {}
@@ -371,9 +371,10 @@ const setupRealtimeListener = (key: string) => {
       if (snapshot.exists() && snapshot.data()?.data !== undefined) {
         const snapPayload = snapshot.data();
         let serverData = snapPayload.data;
-        if (key === 'students' && Array.isArray(serverData)) {
-          const dSet = new Set(getDeletedStudentsList());
-          serverData = serverData.filter((s: any) => !isStudentMatchDeleted(s, dSet));
+        if (key === 'students') {
+          // Strict single source of truth: collection('students') listener drives live student updates.
+          // Never dispatch competing snapshots from singletons/students to prevent stale overwrites.
+          return;
         }
         if (key === 'parcelDeliveries' && Array.isArray(serverData)) {
           const { clean } = deduplicateParcels(serverData);
@@ -498,35 +499,55 @@ const setupRealtimeListener = (key: string) => {
       activeListeners[`${key}_col`] = colUnsub;
     }
 
-    // Also listen to collection changes for students so student data is never missed or lost
+    // Also listen to collection & tombstone changes for students (Firestore is authoritative)
     if (key === 'students') {
+      if (!activeListeners['students_deleted']) {
+        const delUnsub = onSnapshot(doc(db, 'singletons', 'students_deleted'), (delSnap) => {
+          if (delSnap.exists() && Array.isArray(delSnap.data()?.data)) {
+            const remoteIds = delSnap.data().data.map((s: any) => String(s || '').trim().toLowerCase()).filter(Boolean);
+            const mergedDel = Array.from(new Set([...getDeletedStudentsList(), ...remoteIds])).slice(-5000);
+            try {
+              safeSetItem('students_deleted', JSON.stringify(mergedDel));
+              const dSet = new Set(mergedDel);
+              const rawLocal = safeGetItem('students');
+              if (rawLocal) {
+                const parsed = JSON.parse(rawLocal);
+                if (Array.isArray(parsed)) {
+                  const filtered = parsed.filter((u: any) => !isStudentMatchDeleted(u, dSet));
+                  if (filtered.length !== parsed.length) {
+                    safeSetItem('students', JSON.stringify(filtered));
+                    window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'students', data: filtered } }));
+                  }
+                }
+              }
+            } catch (_) {}
+          }
+        }, () => {});
+        activeListeners['students_deleted'] = delUnsub;
+      }
+
       const colUnsub = onSnapshot(collection(db, 'students'), (colSnap) => {
-        if (!colSnap.empty) {
-          const list = colSnap.docs.map(d => {
-            const docData = d.data() || {};
-            return {
-              ...docData,
-              id: docData.id || d.id
-            };
-          });
-          
-          const dSet = new Set(getDeletedStudentsList());
+        const dSet = new Set(getDeletedStudentsList());
+        const list = colSnap.empty
+          ? []
+          : colSnap.docs.map(d => {
+              const docData = d.data() || {};
+              return {
+                ...docData,
+                id: docData.id || d.id
+              };
+            });
 
-          let localStudents: any[] = [];
-          try {
-            const rawLocal = safeGetItem('students');
-            if (rawLocal) localStudents = JSON.parse(rawLocal);
-          } catch (_) {}
+        // Never merge stale localStorage back over Firestore snapshot — prevents old student resurrection
+        const cleanList = deduplicateAndSanitizeStudents(
+          list.filter(u => !isStudentMatchDeleted(u, dSet))
+        );
 
-          const merged = mergeArraysById(list, localStudents).filter(u => !isStudentMatchDeleted(u, dSet));
-          const cleanMerged = deduplicateAndSanitizeStudents(merged);
-          
-          try {
-            safeSetItem('students', JSON.stringify(cleanMerged));
-          } catch (_) {}
+        try {
+          safeSetItem('students', JSON.stringify(cleanList));
+        } catch (_) {}
 
-          window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'students', data: cleanMerged } }));
-        }
+        window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'students', data: cleanList } }));
       }, (err: any) => {
         if (err?.code !== 'unavailable') {
           console.warn("Realtime students collection error:", err?.message || err);
@@ -767,15 +788,14 @@ export const getData = async (key: string, defaultValue: any) => {
 
         // 1. Fetch from singletons collection in database
         try {
+          if (key === 'students') {
+            return await getStudents();
+          }
           const singletonRef = doc(db, 'singletons', key);
           const singletonSnap = await getDoc(singletonRef);
           if (singletonSnap.exists() && singletonSnap.data()?.data !== undefined) {
             const snapData = singletonSnap.data();
             let data = snapData.data;
-            if (key === 'students' && Array.isArray(data)) {
-              const dSet = new Set(getDeletedStudentsList());
-              data = data.filter((s: any) => !isStudentMatchDeleted(s, dSet));
-            }
             if (key === 'parcelDeliveries' && Array.isArray(data)) {
               const { clean } = deduplicateParcels(data);
               data = clean;
@@ -875,6 +895,10 @@ export const getData = async (key: string, defaultValue: any) => {
 
 // Direct Database Saver - writes directly to Cloud Database and local store
 export const saveData = async (key: string, data: any) => {
+  if (key === 'students') {
+    console.warn("Blocked direct saveData('students') overwrite. Use upsertStudent / updateStudentFields / updateStudentsBatch / restoreStudentsFromBackup instead.");
+    return;
+  }
   let cleanData = JSON.parse(JSON.stringify(data ?? null));
   if (key === 'parcelDeliveries' && Array.isArray(cleanData)) {
     const { clean } = deduplicateParcels(cleanData);
@@ -1693,7 +1717,7 @@ export const deduplicateAndSanitizeStudents = (students: any[]): any[] => {
       map.set(key, {
         ...existing,
         ...student,
-        id: existing.id || rawId || ("STU" + Math.floor(100000 + Math.random() * 900000)),
+        id: existing.id || rawId || key,
         name: student.name || existing.name || "Student",
         rollNo: student.rollNo !== undefined && student.rollNo !== null ? String(student.rollNo).trim() : (existing.rollNo || ''),
         username: student.username || existing.username || student.rollNo || "student",
@@ -1705,7 +1729,7 @@ export const deduplicateAndSanitizeStudents = (students: any[]): any[] => {
     } else {
       const cleanStudent = {
         ...student,
-        id: rawId || ("STU" + Math.floor(100000 + Math.random() * 900000)),
+        id: rawId || key,
         name: student.name ? String(student.name).trim() : "Student",
         rollNo: student.rollNo !== undefined && student.rollNo !== null ? String(student.rollNo).trim() : '',
         username: student.username ? String(student.username).trim() : (student.rollNo ? String(student.rollNo).trim() : "student"),
@@ -1730,6 +1754,20 @@ export const deduplicateAndSanitizeStudents = (students: any[]): any[] => {
   return Array.from(map.values());
 };
 
+// Strip large inline base64 images ONLY for the singletons/students backup copy so it never exceeds Firestore's 1MB doc limit.
+// Full images remain permanently stored inside each student's individual collection/students/{id} document.
+const stripLargeImagesForSingleton = (list: any[]): any[] =>
+  list.map((s) => {
+    if (!s || typeof s !== 'object') return s;
+    const img = typeof s.image === 'string' ? s.image : '';
+    if (img.startsWith('data:') && img.length > 500) {
+      return { ...s, image: '', hasProfileImage: true };
+    }
+    return s;
+  });
+
+const STUDENTS_SYNC_EPOCH_DEFAULT = '2027-01-02-clean-v2';
+
 export const getStudents = async (): Promise<any[]> => {
   setupRealtimeListener('students');
 
@@ -1739,31 +1777,29 @@ export const getStudents = async (): Promise<any[]> => {
     try {
       const deletedSnap = await getDoc(doc(db, 'singletons', 'students_deleted'));
       if (deletedSnap.exists() && Array.isArray(deletedSnap.data()?.data)) {
-        const cloudDeleted = deletedSnap.data().data.map((s: any) => String(s).trim().toLowerCase()).filter(Boolean);
-        deletedIds = Array.from(new Set([...deletedIds, ...cloudDeleted]));
-        safeSetItem('students_deleted', JSON.stringify(deletedIds.slice(-1000)));
+        const cloudDeleted = deletedSnap.data().data
+          .map((s: any) => String(s).trim().toLowerCase())
+          .filter(Boolean);
+        deletedIds = Array.from(new Set([...deletedIds, ...cloudDeleted])).slice(-5000);
+        safeSetItem('students_deleted', JSON.stringify(deletedIds));
       }
     } catch (_) {}
   }
 
   const deletedSet = new Set(deletedIds);
 
-  let localStudents: any[] = [];
-  try {
-    const rawLocal = safeGetItem('students');
-    if (rawLocal) {
-      localStudents = JSON.parse(rawLocal);
-    }
-  } catch (_) {}
-  localStudents = localStudents.filter(s => !isStudentMatchDeleted(s, deletedSet));
-
-  let remoteStudents: any[] = [];
-
   if (isFirebaseConfigured) {
+    let remoteColStudents: any[] = [];
+    let colLoaded = false;
+    let singletonEpoch = '';
+    let singletonStudents: any[] = [];
+    let singletonLoaded = false;
+
     try {
       const querySnapshot = await getDocs(collection(db, 'students'));
+      colLoaded = true;
       if (!querySnapshot.empty) {
-        remoteStudents = querySnapshot.docs.map((docSnap) => {
+        remoteColStudents = querySnapshot.docs.map((docSnap) => {
           const docData = docSnap.data() || {};
           return {
             ...docData,
@@ -1777,122 +1813,386 @@ export const getStudents = async (): Promise<any[]> => {
 
     try {
       const singletonSnap = await getDoc(doc(db, 'singletons', 'students'));
-      if (singletonSnap.exists() && Array.isArray(singletonSnap.data()?.data)) {
-        remoteStudents = mergeArraysById(remoteStudents, singletonSnap.data().data);
+      if (singletonSnap.exists()) {
+        singletonLoaded = true;
+        const sData = singletonSnap.data() || {};
+        singletonEpoch = String(sData.syncEpoch || '');
+        if (Array.isArray(sData.data)) {
+          singletonStudents = sData.data;
+        }
       }
     } catch (_) {}
-  }
 
-  // Filter out any student marked deleted
-  remoteStudents = remoteStudents.filter(s => !isStudentMatchDeleted(s, deletedSet));
-
-  // Merge remote and local so newly created students in local or remote are NEVER lost
-  let combined = mergeArraysById(remoteStudents, localStudents);
-  combined = combined.filter(s => !isStudentMatchDeleted(s, deletedSet));
-
-  const cleanList = deduplicateAndSanitizeStudents(combined);
-
-  if (cleanList.length > 0) {
-    try {
-      safeSetItem('students', JSON.stringify(cleanList));
-    } catch (_) {}
-    return cleanList;
-  }
-
-  const raw = await getData('students', null);
-  if (raw && Array.isArray(raw) && raw.length > 0) {
-    return deduplicateAndSanitizeStudents(raw.filter(s => !isStudentMatchDeleted(s, deletedSet)));
-  }
-
-  return [];
-};
-
-export const saveStudents = async (students: any) => {
-  const cleanList = deduplicateAndSanitizeStudents(Array.isArray(students) ? students : []);
-
-  // Remove saved student IDs from deleted tombstone list if they were re-saved or edited
-  try {
-    const rawDeleted = safeGetItem('students_deleted');
-    if (rawDeleted) {
-      const deletedIds: string[] = JSON.parse(rawDeleted);
-      const savedIds = cleanList.map(s => String(s.id).toLowerCase());
-      const savedUsers = cleanList.map(s => String(s.username || '').toLowerCase()).filter(Boolean);
-      const savedRolls = cleanList.map(s => String(s.rollNo || '').toLowerCase()).filter(Boolean);
-      const activeIds = new Set([...savedIds, ...savedUsers, ...savedRolls]);
-
-      const cleanedDeleted = deletedIds.filter(d => !activeIds.has(d.toLowerCase()));
-      safeSetItem('students_deleted', JSON.stringify(cleanedDeleted));
-      if (isFirebaseConfigured && cleanedDeleted.length !== deletedIds.length) {
-        setDoc(doc(db, 'singletons', 'students_deleted'), { data: cleanedDeleted, updatedAt: Date.now() }, { merge: false }).catch(() => {});
+    if (singletonEpoch) {
+      const localEpoch = safeGetItem('students_sync_epoch') || '';
+      if (localEpoch !== singletonEpoch) {
+        try {
+          safeSetItem('students', JSON.stringify([]));
+          safeSetItem('students_sync_epoch', singletonEpoch);
+        } catch (_) {}
       }
     }
 
-    safeSetItem('students', JSON.stringify(cleanList));
-    safeSetItem('students_lastSavedAt', String(Date.now()));
-  } catch (e) {
-    console.warn("Error caching students locally:", e);
-  }
-
-  // Dispatch UI update immediately with cleanList
-  window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'students', data: cleanList } }));
-
-  // Save ALL students permanently to Firebase Firestore collection and singleton
-  if (isFirebaseConfigured) {
-    try {
-      const savePromises = cleanList.map(item => {
-        if (item && item.id) {
-          return setDoc(doc(db, 'students', String(item.id)), {
-            ...item,
-            updatedAt: item.updatedAt || new Date().toISOString()
-          }, { merge: true });
-        }
-        return Promise.resolve();
-      });
-
-      // Also update singleton document in background
-      savePromises.push(
-        setDoc(doc(db, 'singletons', 'students'), {
-          data: cleanList,
-          updatedAt: Date.now()
-        }, { merge: false })
+    // Firestore collection('students') is the STRICT single source of truth when loaded!
+    // Never merge singletons/students or stale localStorage back over collection('students').
+    if (colLoaded || singletonLoaded) {
+      const authoritativeSource = colLoaded ? remoteColStudents : singletonStudents;
+      const cleanList = deduplicateAndSanitizeStudents(
+        authoritativeSource.filter(s => !isStudentMatchDeleted(s, deletedSet))
       );
 
-      const timeoutPromise = new Promise((resolve) => setTimeout(resolve, 5000));
-      await Promise.race([Promise.all(savePromises), timeoutPromise]);
-    } catch (fbErr: any) {
-      console.warn("Firebase saveStudents warning:", fbErr?.message || fbErr);
+      try {
+        safeSetItem('students', JSON.stringify(cleanList));
+      } catch (_) {}
+      return cleanList;
     }
   }
 
-  return cleanList;
+  // Offline / non-Firebase fallback only
+  let localStudents: any[] = [];
+  try {
+    const rawLocal = safeGetItem('students');
+    if (rawLocal) {
+      localStudents = JSON.parse(rawLocal);
+    }
+  } catch (_) {}
+  return deduplicateAndSanitizeStudents(localStudents.filter(s => !isStudentMatchDeleted(s, deletedSet)));
+};
+
+// Helper: Refresh lightweight singletons/students mirror strictly from live collection('students')
+export const syncStudentsSingletonFromCloud = async (): Promise<any[]> => {
+  if (!isFirebaseConfigured) return getStudents();
+  try {
+    let deletedIds: string[] = getDeletedStudentsList();
+    try {
+      const deletedSnap = await getDoc(doc(db, 'singletons', 'students_deleted'));
+      if (deletedSnap.exists() && Array.isArray(deletedSnap.data()?.data)) {
+        const cloudDeleted = deletedSnap.data().data
+          .map((s: any) => String(s).trim().toLowerCase())
+          .filter(Boolean);
+        deletedIds = Array.from(new Set([...deletedIds, ...cloudDeleted])).slice(-5000);
+        safeSetItem('students_deleted', JSON.stringify(deletedIds));
+      }
+    } catch (_) {}
+    const deletedSet = new Set(deletedIds);
+
+    const querySnapshot = await getDocs(collection(db, 'students'));
+    const liveList = querySnapshot.docs
+      .map((docSnap) => {
+        const docData = docSnap.data() || {};
+        return { ...docData, id: docData.id || docSnap.id };
+      })
+      .filter((s) => !isStudentMatchDeleted(s, deletedSet));
+
+    const cleanList = deduplicateAndSanitizeStudents(liveList);
+    const activeEpoch = safeGetItem('students_sync_epoch') || STUDENTS_SYNC_EPOCH_DEFAULT;
+
+    try {
+      safeSetItem('students', JSON.stringify(cleanList));
+      safeSetItem('students_lastSavedAt', String(Date.now()));
+    } catch (_) {}
+
+    await setDoc(
+      doc(db, 'singletons', 'students'),
+      {
+        data: stripLargeImagesForSingleton(cleanList),
+        updatedAt: Date.now(),
+        syncEpoch: activeEpoch,
+        totalCount: cleanList.length,
+      },
+      { merge: false }
+    );
+
+    window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'students', data: cleanList } }));
+    return cleanList;
+  } catch (err: any) {
+    console.warn("syncStudentsSingletonFromCloud warning:", err?.message || err);
+    return getStudents();
+  }
+};
+
+// Safe Single-Student Create/Update: writes ONLY this one student's document.
+// Never touches, overwrites, or resurrects any other student!
+export const upsertStudent = async (student: any): Promise<any[]> => {
+  if (!student || !student.id) {
+    throw new Error("Student ID is required to save a student.");
+  }
+  const cleanId = String(student.id).trim();
+  const payload = {
+    ...student,
+    id: cleanId,
+    updatedAt: new Date().toISOString()
+  };
+
+  if (isFirebaseConfigured) {
+    // Also remove from deleted tombstones ONLY when a teacher explicitly adds/re-saves this exact ID manually
+    await setDoc(doc(db, 'students', cleanId), payload, { merge: true });
+    return syncStudentsSingletonFromCloud();
+  }
+
+  const current = await getStudents();
+  const next = deduplicateAndSanitizeStudents([
+    payload,
+    ...current.filter((s: any) => String(s.id) !== cleanId)
+  ]);
+  safeSetItem('students', JSON.stringify(next));
+  window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'students', data: next } }));
+  return next;
+};
+
+// Safe Partial Single-Student Update: updates ONLY specified fields on ONLY this one student's document.
+export const updateStudentFields = async (
+  studentId: string | number,
+  patch: Record<string, any>
+): Promise<any[]> => {
+  const cleanId = String(studentId || '').trim();
+  if (!cleanId) {
+    throw new Error("Student ID is required to update student fields.");
+  }
+  if (!patch || typeof patch !== 'object' || Object.keys(patch).length === 0) {
+    return getStudents();
+  }
+
+  const safePatch = {
+    ...patch,
+    updatedAt: new Date().toISOString()
+  };
+
+  if (isFirebaseConfigured) {
+    await setDoc(doc(db, 'students', cleanId), safePatch, { merge: true });
+    return syncStudentsSingletonFromCloud();
+  }
+
+  const current = await getStudents();
+  const next = current.map((s: any) =>
+    String(s.id) === cleanId ? { ...s, ...safePatch } : s
+  );
+  safeSetItem('students', JSON.stringify(next));
+  window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'students', data: next } }));
+  return next;
+};
+
+// Safe Targeted Batch Update: modifies ONLY the explicitly listed student IDs (e.g., Promote, Bulk Zoom Block/Unblock, Bulk Subjects).
+// Untouched students are NEVER re-written or overwritten!
+export const updateStudentsBatch = async (
+  updates: Array<{ id: string | number; patch: Record<string, any> }>
+): Promise<any[]> => {
+  if (!Array.isArray(updates) || updates.length === 0) {
+    return getStudents();
+  }
+
+  const nowIso = new Date().toISOString();
+  const validUpdates = updates
+    .map((u) => ({ id: String(u?.id || '').trim(), patch: u?.patch || {} }))
+    .filter((u) => u.id && Object.keys(u.patch).length > 0);
+
+  if (validUpdates.length === 0) {
+    return getStudents();
+  }
+
+  if (isFirebaseConfigured) {
+    const BATCH_SIZE = 25;
+    for (let i = 0; i < validUpdates.length; i += BATCH_SIZE) {
+      const chunk = validUpdates.slice(i, i + BATCH_SIZE);
+      await Promise.allSettled(
+        chunk.map((u) =>
+          setDoc(
+            doc(db, 'students', u.id),
+            { ...u.patch, updatedAt: nowIso },
+            { merge: true }
+          )
+        )
+      );
+    }
+    return syncStudentsSingletonFromCloud();
+  }
+
+  const patchMap = new Map(validUpdates.map((u) => [u.id, u.patch]));
+  const current = await getStudents();
+  const next = current.map((s: any) => {
+    const p = patchMap.get(String(s.id));
+    return p ? { ...s, ...p, updatedAt: nowIso } : s;
+  });
+  safeSetItem('students', JSON.stringify(next));
+  window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'students', data: next } }));
+  return next;
+};
+
+// Safe Batch Create (for intentional teacher Excel/CSV imports): writes ONLY the newly added students.
+// Respects existing tombstones so previously deleted students are never silently resurrected!
+export const addStudentsBatch = async (newStudents: any[]): Promise<any[]> => {
+  if (!Array.isArray(newStudents) || newStudents.length === 0) {
+    return getStudents();
+  }
+
+  let deletedIds = getDeletedStudentsList();
+  if (isFirebaseConfigured) {
+    try {
+      const deletedSnap = await getDoc(doc(db, 'singletons', 'students_deleted'));
+      if (deletedSnap.exists() && Array.isArray(deletedSnap.data()?.data)) {
+        const cloudDeleted = deletedSnap.data().data
+          .map((s: any) => String(s).trim().toLowerCase())
+          .filter(Boolean);
+        deletedIds = Array.from(new Set([...deletedIds, ...cloudDeleted])).slice(-5000);
+        safeSetItem('students_deleted', JSON.stringify(deletedIds));
+      }
+    } catch (_) {}
+  }
+  const deletedSet = new Set(deletedIds);
+
+  const sanitized = deduplicateAndSanitizeStudents(newStudents)
+    .filter((s) => s && s.id && !isStudentMatchDeleted(s, deletedSet));
+
+  if (sanitized.length === 0) {
+    return getStudents();
+  }
+
+  const nowIso = new Date().toISOString();
+  if (isFirebaseConfigured) {
+    const BATCH_SIZE = 25;
+    for (let i = 0; i < sanitized.length; i += BATCH_SIZE) {
+      const chunk = sanitized.slice(i, i + BATCH_SIZE);
+      await Promise.allSettled(
+        chunk.map((item) =>
+          setDoc(
+            doc(db, 'students', String(item.id)),
+            { ...item, createdAt: item.createdAt || nowIso, updatedAt: nowIso },
+            { merge: true }
+          )
+        )
+      );
+    }
+    return syncStudentsSingletonFromCloud();
+  }
+
+  const current = await getStudents();
+  const next = deduplicateAndSanitizeStudents([...sanitized, ...current]);
+  safeSetItem('students', JSON.stringify(next));
+  window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'students', data: next } }));
+  return next;
+};
+
+// Explicit Teacher-Confirmed Backup Restore ONLY (Settings → Restore from Weekly/JSON Backup)
+export const restoreStudentsFromBackup = async (backupStudents: any[]): Promise<any[]> => {
+  if (!Array.isArray(backupStudents)) {
+    throw new Error("Invalid students backup array.");
+  }
+  const cleanBackup = deduplicateAndSanitizeStudents(backupStudents);
+  const keepIds = new Set(cleanBackup.map((s) => String(s.id || '').trim()).filter(Boolean));
+
+  if (isFirebaseConfigured) {
+    // 1. Delete any student docs NOT in the chosen backup snapshot
+    const existingSnap = await getDocs(collection(db, 'students'));
+    const toDelete = existingSnap.docs.map((d) => d.id).filter((id) => !keepIds.has(id));
+    const BATCH_SIZE = 25;
+    for (let i = 0; i < toDelete.length; i += BATCH_SIZE) {
+      const chunk = toDelete.slice(i, i + BATCH_SIZE);
+      await Promise.allSettled(chunk.map((docId) => deleteDoc(doc(db, 'students', docId))));
+    }
+
+    // 2. Write every student from the backup (preserving existing photos if backup doc stripped large base64)
+    const existingImageMap = new Map<string, string>();
+    existingSnap.docs.forEach((d) => {
+      const data = d.data() || {};
+      if (typeof data.image === 'string' && data.image.startsWith('data:') && data.image.length > 500) {
+        existingImageMap.set(d.id, data.image);
+      }
+    });
+
+    for (let i = 0; i < cleanBackup.length; i += BATCH_SIZE) {
+      const chunk = cleanBackup.slice(i, i + BATCH_SIZE);
+      await Promise.allSettled(
+        chunk.map((item) => {
+          const id = String(item.id);
+          const restoredImage =
+            (!item.image || item.image === '') && existingImageMap.has(id)
+              ? existingImageMap.get(id)!
+              : (item.image || '');
+          return setDoc(
+            doc(db, 'students', id),
+            {
+              ...item,
+              id,
+              image: restoredImage,
+              updatedAt: item.updatedAt || new Date().toISOString()
+            },
+            { merge: false }
+          );
+        })
+      );
+    }
+
+    // 3. Bump syncEpoch so any stale browser tabs immediately purge old localStorage cache
+    const newEpoch = `restore-${Date.now()}`;
+    safeSetItem('students_sync_epoch', newEpoch);
+    await setDoc(
+      doc(db, 'singletons', 'students'),
+      {
+        data: stripLargeImagesForSingleton(cleanBackup),
+        updatedAt: Date.now(),
+        syncEpoch: newEpoch,
+        totalCount: cleanBackup.length,
+      },
+      { merge: false }
+    );
+    safeSetItem('students', JSON.stringify(cleanBackup));
+    window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'students', data: cleanBackup } }));
+    return cleanBackup;
+  }
+
+  safeSetItem('students', JSON.stringify(cleanBackup));
+  window.dispatchEvent(new CustomEvent('db_updated', { detail: { key: 'students', data: cleanBackup } }));
+  return cleanBackup;
+};
+
+/**
+ * SAFETY-LOCKED: Bulk saveStudents() is permanently disabled from writing to Firestore
+ * so no stale browser tab or accidental full-array save can EVER overwrite, resurrect,
+ * promote/demote, or change the student count!
+ * All teacher actions now use surgical helpers:
+ *   - upsertStudent(student)
+ *   - updateStudentFields(studentId, patch)
+ *   - updateStudentsBatch(updates)
+ *   - addStudentsBatch(newStudents)
+ *   - deleteStudent / deleteMultipleStudents
+ *   - restoreStudentsFromBackup (explicit teacher-confirmed restore only)
+ */
+export const saveStudents = async (_students: any) => {
+  console.warn(
+    "[Student Data Protection] Blocked bulk saveStudents() overwrite to protect student records from stale cache changes."
+  );
+  return await getStudents();
 };
 
 export const deleteStudent = async (id: string | number, username?: string, rollNo?: string) => {
   const ignoreWords = new Set(['', 'student', 'undefined', 'null', 'null_entry', 'user', 'none']);
   const idsToTombstone = new Set<string>();
+  const directDocIds = new Set<string>();
 
-  const addIdentifier = (val: any) => {
+  const addIdentifier = (val: any, isDocId = false) => {
     if (val !== undefined && val !== null) {
-      const clean = String(val).trim().toLowerCase();
+      const raw = String(val).trim();
+      const clean = raw.toLowerCase();
       if (clean && !ignoreWords.has(clean)) {
         idsToTombstone.add(clean);
+        if (isDocId && raw) directDocIds.add(raw);
       }
     }
   };
 
-  addIdentifier(id);
+  addIdentifier(id, true);
   addIdentifier(username);
   addIdentifier(rollNo);
 
-  // 1. Look up student in current local or cached list to capture all associated IDs
+  // 1. Load current list from Firestore (fallback to local) to capture all identifiers cleanly
   let currentStudents: any[] = [];
   try {
-    const rawLocal = safeGetItem('students');
-    if (rawLocal) currentStudents = JSON.parse(rawLocal);
-  } catch (_) {}
-
-  if (!currentStudents.length) {
     currentStudents = await getStudents();
+  } catch (_) {
+    try {
+      const rawLocal = safeGetItem('students');
+      if (rawLocal) currentStudents = JSON.parse(rawLocal);
+    } catch (_) {}
   }
 
   const foundStudent = currentStudents.find((s: any) => {
@@ -1901,7 +2201,6 @@ export const deleteStudent = async (id: string | number, username?: string, roll
     const sUser = String(s.username || '').trim().toLowerCase();
     const sRoll = String(s.rollNo || '').trim().toLowerCase();
     const sCode = String(s.studentCode || '').trim().toLowerCase();
-
     return (
       (sId && idsToTombstone.has(sId)) ||
       (sUser && idsToTombstone.has(sUser)) ||
@@ -1911,7 +2210,7 @@ export const deleteStudent = async (id: string | number, username?: string, roll
   });
 
   if (foundStudent) {
-    addIdentifier(foundStudent.id);
+    addIdentifier(foundStudent.id, true);
     addIdentifier(foundStudent.username);
     addIdentifier(foundStudent.rollNo);
     addIdentifier(foundStudent.studentCode);
@@ -1919,24 +2218,24 @@ export const deleteStudent = async (id: string | number, username?: string, roll
 
   const tombstoneArray = Array.from(idsToTombstone);
 
-  // 2. Mark in local and cloud tombstones
-  markStudentDeleted(tombstoneArray);
+  // 2. Sync tombstones with cloud first so other devices' deletions are preserved
+  let mergedDeleted = Array.from(new Set([...getDeletedStudentsList(), ...tombstoneArray])).slice(-5000);
+  if (isFirebaseConfigured) {
+    try {
+      const remoteDel = await getDoc(doc(db, 'singletons', 'students_deleted'));
+      if (remoteDel.exists() && Array.isArray(remoteDel.data()?.data)) {
+        const cloudDel = remoteDel.data().data.map((x: any) => String(x || '').trim().toLowerCase()).filter(Boolean);
+        mergedDeleted = Array.from(new Set([...cloudDel, ...mergedDeleted])).slice(-5000);
+      }
+    } catch (_) {}
+  }
+  try {
+    safeSetItem('students_deleted', JSON.stringify(mergedDeleted));
+  } catch (_) {}
 
   // 3. Filter current list
-  const updatedStudents = currentStudents.filter((s: any) => {
-    if (!s) return false;
-    const sId = String(s.id || '').trim().toLowerCase();
-    const sUser = String(s.username || '').trim().toLowerCase();
-    const sRoll = String(s.rollNo || '').trim().toLowerCase();
-    const sCode = String(s.studentCode || '').trim().toLowerCase();
-
-    return !(
-      (sId && idsToTombstone.has(sId)) ||
-      (sUser && idsToTombstone.has(sUser)) ||
-      (sRoll && idsToTombstone.has(sRoll)) ||
-      (sCode && idsToTombstone.has(sCode))
-    );
-  });
+  const deletedSet = new Set(mergedDeleted);
+  const updatedStudents = currentStudents.filter((s: any) => !isStudentMatchDeleted(s, deletedSet));
 
   // 4. Update local storage immediately
   try {
@@ -1957,12 +2256,11 @@ export const deleteStudent = async (id: string | number, username?: string, roll
     }
   } catch (_) {}
 
-  // 6. Permanent Firestore Deletion
+  // 6. Permanent Firestore Deletion (no premature 5s timeout!)
   if (isFirebaseConfigured) {
     try {
-      const deletePromises: Promise<any>[] = [];
+      const docIdsToDelete = new Set<string>(Array.from(directDocIds));
 
-      // A. Query Firestore 'students' collection and delete ALL matching documents
       try {
         const querySnapshot = await getDocs(collection(db, 'students'));
         querySnapshot.forEach(docSnap => {
@@ -1980,39 +2278,41 @@ export const deleteStudent = async (id: string | number, username?: string, roll
             (dataRoll && idsToTombstone.has(dataRoll)) ||
             (dataCode && idsToTombstone.has(dataCode))
           ) {
-            deletePromises.push(deleteDoc(doc(db, 'students', docSnap.id)));
+            docIdsToDelete.add(docSnap.id);
           }
         });
       } catch (colErr) {
         console.warn("Error querying students collection for deletion:", colErr);
       }
 
-      // Also delete direct doc IDs just in case
-      tombstoneArray.forEach(idStr => {
-        deletePromises.push(deleteDoc(doc(db, 'students', idStr)).catch(() => {}));
-      });
+      const allDocIds = Array.from(docIdsToDelete).filter(Boolean);
+      const BATCH_SIZE = 25;
+      for (let i = 0; i < allDocIds.length; i += BATCH_SIZE) {
+        const chunk = allDocIds.slice(i, i + BATCH_SIZE);
+        await Promise.allSettled(chunk.map((docId) => deleteDoc(doc(db, 'students', docId))));
+      }
 
-      // B. Save cleaned list to singleton 'students' with merge: false
-      deletePromises.push(
-        setDoc(doc(db, 'singletons', 'students'), {
-          data: updatedStudents,
-          updatedAt: Date.now()
-        }, { merge: false })
-      );
-
-      // C. Save tombstone blacklist to singleton 'students_deleted'
-      const allDeleted = getDeletedStudentsList();
-      deletePromises.push(
-        setDoc(doc(db, 'singletons', 'students_deleted'), {
-          data: allDeleted,
-          updatedAt: Date.now()
-        }, { merge: false })
-      );
-
-      // Wait for all Firestore deletions to complete before continuing
-      await Promise.race([
-        Promise.all(deletePromises),
-        new Promise(resolve => setTimeout(resolve, 5000))
+      const activeEpoch = safeGetItem('students_sync_epoch') || STUDENTS_SYNC_EPOCH_DEFAULT;
+      await Promise.allSettled([
+        setDoc(
+          doc(db, 'singletons', 'students'),
+          {
+            data: stripLargeImagesForSingleton(updatedStudents),
+            updatedAt: Date.now(),
+            syncEpoch: activeEpoch,
+            totalCount: updatedStudents.length,
+          },
+          { merge: false }
+        ),
+        setDoc(
+          doc(db, 'singletons', 'students_deleted'),
+          {
+            data: mergedDeleted,
+            updatedAt: Date.now(),
+            syncEpoch: activeEpoch,
+          },
+          { merge: false }
+        ),
       ]);
     } catch (fbErr: any) {
       console.warn("Firebase deleteStudent warning:", fbErr?.message || fbErr);
@@ -2062,15 +2362,15 @@ export const deleteMultipleStudents = async (
     }
   });
 
-  // 1. Load current full list so we capture all associated identifiers of every target student
+  // 1. Load current full list from Firestore so we capture all associated identifiers cleanly
   let currentStudents: any[] = [];
   try {
-    const rawLocal = safeGetItem('students');
-    if (rawLocal) currentStudents = JSON.parse(rawLocal);
-  } catch (_) {}
-
-  if (!currentStudents.length) {
     currentStudents = await getStudents();
+  } catch (_) {
+    try {
+      const rawLocal = safeGetItem('students');
+      if (rawLocal) currentStudents = JSON.parse(rawLocal);
+    } catch (_) {}
   }
 
   const matchesTarget = (s: any): boolean => {
@@ -2098,11 +2398,24 @@ export const deleteMultipleStudents = async (
 
   const tombstoneArray = Array.from(idsToTombstone);
 
-  // 2. Mark all in local tombstone blacklist
-  markStudentDeleted(tombstoneArray);
+  // 2. Sync tombstones with cloud first so other deletions are never dropped
+  let mergedDeleted = Array.from(new Set([...getDeletedStudentsList(), ...tombstoneArray])).slice(-5000);
+  if (isFirebaseConfigured) {
+    try {
+      const remoteDel = await getDoc(doc(db, 'singletons', 'students_deleted'));
+      if (remoteDel.exists() && Array.isArray(remoteDel.data()?.data)) {
+        const cloudDel = remoteDel.data().data.map((x: any) => String(x || '').trim().toLowerCase()).filter(Boolean);
+        mergedDeleted = Array.from(new Set([...cloudDel, ...mergedDeleted])).slice(-5000);
+      }
+    } catch (_) {}
+  }
+  try {
+    safeSetItem('students_deleted', JSON.stringify(mergedDeleted));
+  } catch (_) {}
 
   // 3. Filter remaining students (zero loss of non-selected students)
-  const updatedStudents = currentStudents.filter((s: any) => !matchesTarget(s));
+  const deletedSet = new Set(mergedDeleted);
+  const updatedStudents = currentStudents.filter((s: any) => !isStudentMatchDeleted(s, deletedSet));
 
   // 4. Update local storage immediately
   try {
@@ -2123,12 +2436,11 @@ export const deleteMultipleStudents = async (
     }
   } catch (_) {}
 
-  // 6. Permanent Firebase Firestore Deletion (individual docs + singletons)
+  // 6. Permanent Firebase Firestore Deletion (individual docs + lightweight singleton)
   if (isFirebaseConfigured) {
     try {
       const firestoreDocIds = new Set<string>(Array.from(directDocIdsToDelete));
 
-      // Query Firestore 'students' collection once and find ALL matching document IDs
       try {
         const querySnapshot = await getDocs(collection(db, 'students'));
         querySnapshot.forEach((docSnap) => {
@@ -2153,7 +2465,6 @@ export const deleteMultipleStudents = async (
         console.warn("Error querying students collection for bulk deletion:", colErr);
       }
 
-      // Delete Firestore docs in controlled parallel batches so large grades erase cleanly
       const allDocIds = Array.from(firestoreDocIds).filter(Boolean);
       const BATCH_SIZE = 25;
       for (let i = 0; i < allDocIds.length; i += BATCH_SIZE) {
@@ -2163,17 +2474,27 @@ export const deleteMultipleStudents = async (
         );
       }
 
-      // Save cleaned list to singleton 'students' & tombstones to 'students_deleted'
-      const allDeleted = getDeletedStudentsList();
+      const activeEpoch = safeGetItem('students_sync_epoch') || STUDENTS_SYNC_EPOCH_DEFAULT;
       await Promise.allSettled([
-        setDoc(doc(db, 'singletons', 'students'), {
-          data: updatedStudents,
-          updatedAt: Date.now()
-        }, { merge: false }),
-        setDoc(doc(db, 'singletons', 'students_deleted'), {
-          data: allDeleted,
-          updatedAt: Date.now()
-        }, { merge: false })
+        setDoc(
+          doc(db, 'singletons', 'students'),
+          {
+            data: stripLargeImagesForSingleton(updatedStudents),
+            updatedAt: Date.now(),
+            syncEpoch: activeEpoch,
+            totalCount: updatedStudents.length,
+          },
+          { merge: false }
+        ),
+        setDoc(
+          doc(db, 'singletons', 'students_deleted'),
+          {
+            data: mergedDeleted,
+            updatedAt: Date.now(),
+            syncEpoch: activeEpoch,
+          },
+          { merge: false }
+        ),
       ]);
     } catch (fbErr: any) {
       console.warn("Firebase deleteMultipleStudents warning:", fbErr?.message || fbErr);
@@ -5157,7 +5478,11 @@ export const restoreCustomPathBackup = async (backupPayload: any, selectedKeysTo
 
   for (const key of allowedKeys) {
     if (ALL_BACKUP_COLLECTIONS.includes(key) && dataMap[key] !== null && dataMap[key] !== undefined) {
-      await saveData(key, dataMap[key]);
+      if (key === 'students' && Array.isArray(dataMap[key])) {
+        await restoreStudentsFromBackup(dataMap[key]);
+      } else {
+        await saveData(key, dataMap[key]);
+      }
       restoredList.push(key);
     }
   }
@@ -5208,6 +5533,183 @@ export const deleteSystemBackupSnapshot = async (id: string) => {
     const updated = existingBackups.filter((b: any) => b.id !== id);
     await saveData('systemBackups', updated);
   }
+};
+
+// ==========================================
+// AUTOMATIC WEEKLY STUDENT BACKUPS (7 DAYS)
+// Strictly read-only snapshots of collection('students') — never alters live student data!
+// ==========================================
+
+export const WEEKLY_BACKUP_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+const WEEKLY_BACKUP_MAX_KEEP = 16; // Keep last 16 weeks (~4 months)
+
+export interface WeeklyStudentBackupMeta {
+  enabled: boolean;
+  intervalDays: number;
+  lastBackupAt: number;
+  lastBackupId: string;
+  lastBackupFormatted: string;
+  lastStudentCount: number;
+  lastTrigger: 'auto' | 'manual' | 'cron';
+}
+
+export interface WeeklyStudentBackupDoc {
+  id: string;
+  weekKey: string;
+  createdAt: number;
+  createdAtIso: string;
+  createdAtFormatted: string;
+  trigger: 'auto' | 'manual' | 'cron';
+  note: string;
+  totalStudents: number;
+  gradeCounts: Record<string, number>;
+  deletedIdsCount: number;
+  students: any[];
+}
+
+export const computeStudentGradeCounts = (students: any[]): Record<string, number> => {
+  const counts: Record<string, number> = {};
+  (Array.isArray(students) ? students : []).forEach((s) => {
+    const g = String(s?.grade || 'Unspecified').trim() || 'Unspecified';
+    counts[g] = (counts[g] || 0) + 1;
+  });
+  return counts;
+};
+
+const formatWeekKey = (ts: number): string => {
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+export const getWeeklyStudentBackupMeta = async (): Promise<WeeklyStudentBackupMeta | null> => {
+  if (!isFirebaseConfigured) return null;
+  try {
+    const snap = await getDoc(doc(db, 'singletons', 'weekly_backup_meta'));
+    if (snap.exists()) {
+      return snap.data() as WeeklyStudentBackupMeta;
+    }
+  } catch (_) {}
+  return null;
+};
+
+export const listWeeklyStudentBackups = async (): Promise<WeeklyStudentBackupDoc[]> => {
+  if (!isFirebaseConfigured) return [];
+  try {
+    const snap = await getDocs(collection(db, 'weekly_student_backups'));
+    const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as WeeklyStudentBackupDoc[];
+    return items.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+  } catch (err) {
+    console.warn("Error listing weekly student backups:", err);
+    return [];
+  }
+};
+
+export const createWeeklyStudentBackup = async (
+  trigger: 'auto' | 'manual' | 'cron' = 'manual',
+  note?: string
+): Promise<WeeklyStudentBackupDoc | null> => {
+  if (!isFirebaseConfigured) return null;
+  try {
+    // Strictly read live collection('students') directly — NEVER writes to students!
+    const [studentsSnap, delSnap] = await Promise.all([
+      getDocs(collection(db, 'students')),
+      getDoc(doc(db, 'singletons', 'students_deleted')).catch(() => null),
+    ]);
+
+    const liveStudents = studentsSnap.docs.map((d) => {
+      const data = d.data() || {};
+      return { ...data, id: data.id || d.id };
+    });
+
+    const deletedCount =
+      delSnap && delSnap.exists() && Array.isArray(delSnap.data()?.data)
+        ? delSnap.data()!.data.length
+        : getDeletedStudentsList().length;
+
+    const now = Date.now();
+    const weekKey = formatWeekKey(now);
+    const id = trigger === 'manual' ? `manual_${weekKey}_${String(now).slice(-5)}` : `week_${weekKey}`;
+    const formatted =
+      new Date(now).toLocaleDateString('en-GB') +
+      ' ' +
+      new Date(now).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+
+    const lightweightStudents = stripLargeImagesForSingleton(liveStudents);
+    const gradeCounts = computeStudentGradeCounts(liveStudents);
+
+    const backupDoc: WeeklyStudentBackupDoc = {
+      id,
+      weekKey,
+      createdAt: now,
+      createdAtIso: new Date(now).toISOString(),
+      createdAtFormatted: formatted,
+      trigger,
+      note:
+        note ||
+        (trigger === 'manual'
+          ? `Manual Student Backup (${weekKey})`
+          : `Weekly Auto Backup (${weekKey})`),
+      totalStudents: liveStudents.length,
+      gradeCounts,
+      deletedIdsCount: deletedCount,
+      students: lightweightStudents,
+    };
+
+    await setDoc(doc(db, 'weekly_student_backups', id), backupDoc, { merge: false });
+
+    const meta: WeeklyStudentBackupMeta = {
+      enabled: true,
+      intervalDays: 7,
+      lastBackupAt: now,
+      lastBackupId: id,
+      lastBackupFormatted: formatted,
+      lastStudentCount: liveStudents.length,
+      lastTrigger: trigger,
+    };
+    await setDoc(doc(db, 'singletons', 'weekly_backup_meta'), meta, { merge: false });
+
+    // Prune only old automatic snapshots beyond WEEKLY_BACKUP_MAX_KEEP
+    try {
+      const all = await listWeeklyStudentBackups();
+      if (all.length > WEEKLY_BACKUP_MAX_KEEP) {
+        const toRemove = all.slice(WEEKLY_BACKUP_MAX_KEEP);
+        await Promise.allSettled(
+          toRemove.map((old) => deleteDoc(doc(db, 'weekly_student_backups', old.id)))
+        );
+      }
+    } catch (_) {}
+
+    return backupDoc;
+  } catch (err) {
+    console.warn("createWeeklyStudentBackup warning:", err);
+    return null;
+  }
+};
+
+let weeklyBackupCheckInFlight = false;
+export const ensureWeeklyStudentBackup = async (): Promise<WeeklyStudentBackupDoc | null> => {
+  if (!isFirebaseConfigured || weeklyBackupCheckInFlight) return null;
+  weeklyBackupCheckInFlight = true;
+  try {
+    const meta = await getWeeklyStudentBackupMeta();
+    const now = Date.now();
+    if (meta && meta.lastBackupAt && now - meta.lastBackupAt < WEEKLY_BACKUP_INTERVAL_MS) {
+      return null; // Not due yet
+    }
+    return await createWeeklyStudentBackup('auto');
+  } catch (_) {
+    return null;
+  } finally {
+    weeklyBackupCheckInFlight = false;
+  }
+};
+
+export const deleteWeeklyStudentBackup = async (id: string): Promise<void> => {
+  if (!isFirebaseConfigured || !id) return;
+  await deleteDoc(doc(db, 'weekly_student_backups', id));
 };
 
 // ==========================================

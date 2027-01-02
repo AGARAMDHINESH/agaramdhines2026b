@@ -1,4 +1,5 @@
 import express from "express";
+import crypto from "node:crypto";
 import fs from "fs";
 import path from "path";
 import { GoogleGenAI } from "@google/genai";
@@ -114,6 +115,502 @@ async function startServer() {
       timestamp: new Date().toISOString() 
     });
   });
+
+  // --------------------------------------------------------------------------
+  // HTGWA Cloud WhatsApp API (Server-side secrets only — never exposed to client)
+  // --------------------------------------------------------------------------
+  const HTGWA_DEFAULT_BASE = "https://metawa.htgbiz.com";
+  const HTGWA_FIRESTORE_PROJECT = (
+    process.env.FIREBASE_PROJECT_ID || "agaram-dhines-online-academy"
+  )
+    .trim()
+    .replace(/[^a-z0-9-]/gi, "");
+
+  const timingSafeEqualText = (a: string, b: string): boolean => {
+    const bufA = Buffer.from(a, "utf8");
+    const bufB = Buffer.from(b, "utf8");
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+  };
+
+  const normalizeWaPhone = (raw: string): string | null => {
+    const digits = String(raw || "").replace(/[^\d]/g, "");
+    const normalized =
+      digits.length === 10 && digits.startsWith("07")
+        ? `94${digits.slice(1)}`
+        : digits.length === 9 && digits.startsWith("7")
+        ? `94${digits}`
+        : digits;
+    return /^[1-9]\d{6,14}$/.test(normalized) ? normalized : null;
+  };
+
+  const getSafeHtgwaBaseUrl = (): string => {
+    const raw = (process.env.HTGWA_API_BASE_URL || "").trim();
+    if (!raw) return HTGWA_DEFAULT_BASE;
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== "https:") return HTGWA_DEFAULT_BASE;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === "localhost" ||
+        host === "127.0.0.1" ||
+        host === "::1" ||
+        host.startsWith("10.") ||
+        host.startsWith("192.168.") ||
+        host.startsWith("169.254.") ||
+        /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+      ) {
+        return HTGWA_DEFAULT_BASE;
+      }
+      return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+    } catch {
+      return HTGWA_DEFAULT_BASE;
+    }
+  };
+
+  const isSafeHttpsUrl = (url?: string): boolean => {
+    if (!url) return false;
+    try {
+      return new URL(url).protocol === "https:";
+    } catch {
+      return false;
+    }
+  };
+
+  const HTGWA_FALLBACK_RULES: Array<{
+    id: string;
+    title: string;
+    isWelcomeMenu?: boolean;
+    isActive: boolean;
+    order: number;
+    triggerKeywords: string[];
+    messageText: string;
+  }> = [
+    {
+      id: "welcome_menu",
+      title: "வரவேற்பு Menu",
+      isWelcomeMenu: true,
+      isActive: true,
+      order: 1,
+      triggerKeywords: ["hi", "hello", "hey", "start", "menu", "vanakkam", "வணக்கம்", "மெனு", "ஹலோ"],
+      messageText:
+        "வணக்கம்! AGARAM DHINES ONLINE ACADEMY-க்கு அன்புடன் வரவேற்கிறோம் 🙏\n\nஉங்களுக்குத் தேவையான தகவலுக்கு கீழே உள்ள எண்ணை அல்லது சொல்லை அனுப்பவும்:\n• தரம் தேர்வு: 6, 7, 8, 9, 10, 11, 12 (A/L)\n• வகுப்பு நேரம்: time\n• கட்டண விபரம்: fees\n• வகுப்பில் சேர: join\n• புதிய மாணவர் விபரம்: new\n• விடுமுறை தகவல்: absent\n• ஆசிரியருடன் பேச: teacher",
+    },
+    {
+      id: "class_times",
+      title: "வகுப்பு நேரம் (Class Times)",
+      isActive: true,
+      order: 2,
+      triggerKeywords: ["class time", "timing", "schedule", "timetable", "time", "zoom", "வகுப்பு நேரம்", "நேரம்", "அட்டவணை"],
+      messageText:
+        "🕒 AGARAM DHINES ONLINE ACADEMY — வகுப்பு நேர அட்டவணை\n\nநேரலை தமிழ் Zoom வகுப்புகள் மாலை நேரங்களில் நடைபெறும். உங்கள் தரத்தை (6–12) அனுப்பினால் அந்தத் தரத்தின் வகுப்பு விபரங்களைத் தருகிறோம். LMS: https://app-agaramdhines-lk.vercel.app/",
+    },
+    {
+      id: "joining_classes",
+      title: "வகுப்பில் சேர (Joining Classes)",
+      isActive: true,
+      order: 3,
+      triggerKeywords: ["join", "register", "admission", "enroll", "how to join", "சேர", "சேர்க்கை", "இணைய", "பதிவு"],
+      messageText:
+        "📝 வகுப்பில் இணைவது மிகவும் எளிது!\n1. மாணவரின் பெயர் மற்றும் தரம் (Grade 6–13) அனுப்பவும்.\n2. மாதாந்த கட்டணத்தை வங்கிப் பரிமாற்றம் செய்து ரசீதை அனுப்பவும் (fees என அனுப்பினால் விபரம் வரும்).\n3. நிர்வாகம் சரிபார்த்ததும் Zoom & LMS அணுகல் வழங்கப்படும்.\n\nதொடர்புக்கு: 0778054232",
+    },
+    {
+      id: "new_student_enquiry",
+      title: "புதிய மாணவர் விபரம்",
+      isActive: true,
+      order: 4,
+      triggerKeywords: ["new student", "enquiry", "inquiry", "new", "trial", "demo", "புதிய மாணவர்", "புதிய", "விசாரணை"],
+      messageText:
+        "🌟 புதிய மாணவர்களுக்கு நல்வரவு! தயவுசெய்து மாணவரின் முழுப் பெயர், தரம் (Grade 6–13) மற்றும் மாவட்டம் ஆகியவற்றை இங்கே அனுப்பவும். உதவிக்கு: 0778054232",
+    },
+    {
+      id: "absence_notice",
+      title: "விடுமுறை / வர இயலாமை",
+      isActive: true,
+      order: 5,
+      triggerKeywords: ["absent", "absence", "leave", "sick", "cannot attend", "miss", "வரவில்லை", "வர இயலாது", "விடுமுறை", "லீவு", "சுகவீனம்"],
+      messageText:
+        "📋 வகுப்பிற்கு வர இயலாமை தகவல் பெறப்பட்டது. மாணவரின் பெயர் மற்றும் தரத்தை அனுப்பி வையுங்கள்; பதிவு வீடியோ & குறிப்புகள் LMS-இல் கிடைக்கும்: https://app-agaramdhines-lk.vercel.app/",
+    },
+    {
+      id: "talk_to_teacher",
+      title: "ஆசிரியருடன் பேச",
+      isActive: true,
+      order: 6,
+      triggerKeywords: ["teacher", "sir", "dhines", "talk", "call", "speak", "contact", "help", "admin", "ஆசிரியர்", "சார்", "பேச", "தொடர்பு", "உதவி"],
+      messageText:
+        "📞 ஆசிரியர் / நிர்வாகத் தொடர்பு:\n• இயக்குனர்: D. Dhineskumar\n• WhatsApp / அழைப்பு: 0778054232\n• இணையதளம்: https://www.agaramdhines.lk\n\nஉங்கள் கேள்வியை இங்கே எழுதி வையுங்கள்; ஆசிரியர் விரைவில் பதிலளிப்பார்.",
+    },
+    {
+      id: "payment_methods",
+      title: "கட்டண விபரம் (Fees)",
+      isActive: true,
+      order: 7,
+      triggerKeywords: ["payment", "pay", "fee", "fees", "bank", "account", "கட்டணம்", "பணம்", "வங்கி"],
+      messageText:
+        "💳 கட்டணம் செலுத்தும் முறைகள்: Admin Panel → Auto-Reply & Voice → Payment Method பகுதியில் வங்கி விபரங்களைச் சேர்த்து Cloud-இல் சேமிக்கவும். உதவிக்கு: 0778054232",
+    },
+    {
+      id: "grade_6",
+      title: "தரம் 6 (Grade 6)",
+      isActive: true,
+      order: 10,
+      triggerKeywords: ["6", "grade 6", "g6", "தரம் 6", "ஆறாம் தரம்"],
+      messageText:
+        "📚 தரம் 6 (Grade 6) — நேரலை தமிழ் Zoom வகுப்பு! கட்டண விபரங்களுக்கு 'fees' எனவும், வகுப்பில் சேர 'join' எனவும் அனுப்பவும்.",
+    },
+    {
+      id: "grade_10",
+      title: "தரம் 10 (O/L)",
+      isActive: true,
+      order: 14,
+      triggerKeywords: ["10", "grade 10", "g10", "தரம் 10"],
+      messageText:
+        "🎓 தரம் 10 (O/L) — நேரலை தமிழ் Zoom வகுப்பு! கட்டணத்திற்கு 'fees', சேர 'join' என அனுப்பவும்.",
+    },
+    {
+      id: "grade_11",
+      title: "தரம் 11 (O/L)",
+      isActive: true,
+      order: 15,
+      triggerKeywords: ["11", "grade 11", "g11", "தரம் 11", "ol", "o/l"],
+      messageText:
+        "🏆 தரம் 11 (O/L) — நேரலை தமிழ் Zoom வகுப்பு! கட்டணத்திற்கு 'fees', சேர 'join' என அனுப்பவும்.",
+    },
+    {
+      id: "grade_12_13",
+      title: "தரம் 12 & 13 (A/L)",
+      isActive: true,
+      order: 16,
+      triggerKeywords: ["12", "13", "grade 12", "grade 13", "al", "a/l", "உயர்தரம்", "தரம் 12", "தரம் 13"],
+      messageText:
+        "🌟 தரம் 12 & 13 (A/L) — நேரலை தமிழ் Zoom வகுப்பு! கட்டணத்திற்கு 'fees', சேர 'join' என அனுப்பவும்.",
+    },
+  ];
+
+  app.get("/api/whatsapp/status", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const hasApiKey = Boolean((process.env.HTGWA_API_KEY || "").trim());
+    const hasFlowSecret = Boolean((process.env.HTGWA_FLOW_SECRET || "").trim());
+    const hasBaseUrl = Boolean((process.env.HTGWA_API_BASE_URL || "").trim());
+    return res.json({
+      provider: "htgwa",
+      configured: hasApiKey,
+      hasApiKey,
+      hasFlowSecret,
+      hasBaseUrl,
+      baseUrl: getSafeHtgwaBaseUrl(),
+      incomingPath: "/api/htgwa/incoming",
+      inboxPath: "/api/htgwa/inbox",
+    });
+  });
+
+  app.post("/api/whatsapp/send", async (req, res) => {
+    const apiKey = (process.env.HTGWA_API_KEY || "").trim();
+    const baseUrl = getSafeHtgwaBaseUrl();
+
+    if (!apiKey) {
+      return res.status(503).json({
+        success: false,
+        notConfigured: true,
+        error:
+          "HTGWA Cloud API இன்னும் இணைக்கப்படவில்லை. Vercel → Settings → Environment Variables-இல் HTGWA_API_KEY சேர்த்து Redeploy செய்யவும்.",
+      });
+    }
+
+    const to = normalizeWaPhone(String(req.body?.to || req.body?.phone || ""));
+    if (!to) {
+      return res.status(400).json({
+        success: false,
+        error: "சரியான WhatsApp எண்ணை உள்ளிடவும் (எ.கா. 0771234567 அல்லது +94771234567).",
+      });
+    }
+
+    const msgType = String(req.body?.type || "text").trim().toLowerCase();
+    let endpointPath = "/api/v1/messages/send";
+    let htgwaPayload: Record<string, unknown>;
+
+    if (msgType === "template") {
+      endpointPath = "/api/v1/messages/send-template";
+      const templateName = String(req.body?.templateName || req.body?.name || "").trim();
+      const languageCode = String(req.body?.languageCode || req.body?.language || "ta").trim();
+      if (!/^[a-z0-9_]{1,512}$/i.test(templateName)) {
+        return res.status(400).json({
+          success: false,
+          error: "Template பெயரில் ஆங்கில எழுத்துகள், எண்கள் மற்றும் _ மட்டுமே இருக்கலாம்.",
+        });
+      }
+      if (!/^[a-z]{2}(?:_[A-Z]{2})?$/.test(languageCode)) {
+        return res.status(400).json({ success: false, error: "Template மொழி குறியீடு சரியில்லை." });
+      }
+      const rawParams = Array.isArray(req.body?.parameters) ? req.body.parameters.slice(0, 10) : [];
+      const components =
+        rawParams.length > 0
+          ? [
+              {
+                type: "body",
+                parameters: rawParams.map((p: unknown) => ({
+                  type: "text",
+                  text: String(p ?? "").slice(0, 500),
+                })),
+              },
+            ]
+          : [];
+      htgwaPayload = {
+        to,
+        type: "template",
+        template: {
+          name: templateName,
+          language: { code: languageCode },
+          ...(components.length > 0 ? { components } : {}),
+        },
+      };
+    } else if (msgType === "image" || msgType === "audio" || msgType === "document" || msgType === "video") {
+      const mediaUrl = String(req.body?.mediaUrl || req.body?.url || "").trim();
+      if (!isSafeHttpsUrl(mediaUrl)) {
+        return res.status(400).json({ success: false, error: "Media இணைப்பு https:// முகவரியாக இருக்க வேண்டும்." });
+      }
+      const caption = String(req.body?.caption || req.body?.text || "").trim().slice(0, 1024);
+      const filename = String(req.body?.filename || "document.pdf").trim().slice(0, 80);
+      if (msgType === "audio") htgwaPayload = { to, type: "audio", audio: { link: mediaUrl } };
+      else if (msgType === "document")
+        htgwaPayload = { to, type: "document", document: { link: mediaUrl, filename, ...(caption ? { caption } : {}) } };
+      else if (msgType === "video")
+        htgwaPayload = { to, type: "video", video: { link: mediaUrl, ...(caption ? { caption } : {}) } };
+      else htgwaPayload = { to, type: "image", image: { link: mediaUrl, ...(caption ? { caption } : {}) } };
+    } else if (msgType === "interactive") {
+      const bodyText = String(req.body?.text || req.body?.body || "").trim().slice(0, 1024);
+      const buttons = (Array.isArray(req.body?.buttons) ? req.body.buttons.slice(0, 3) : [])
+        .map((b: any, i: number) => ({
+          type: "reply",
+          reply: {
+            id: String(b?.id || `btn_${i}`).slice(0, 64),
+            title: String(b?.title || b?.label || "").trim().slice(0, 20),
+          },
+        }))
+        .filter((b: any) => b.reply.title.length > 0);
+      if (!bodyText || buttons.length === 0) {
+        return res.status(400).json({ success: false, error: "Interactive செய்திக்கு உரை மற்றும் button அவசியம்." });
+      }
+      htgwaPayload = { to, type: "interactive", interactive: { type: "button", body: { text: bodyText }, action: { buttons } } };
+    } else {
+      const messageText = String(req.body?.text || req.body?.message || "").trim().slice(0, 4096);
+      if (!messageText) {
+        return res.status(400).json({ success: false, error: "செய்தி காலியாக உள்ளது." });
+      }
+      htgwaPayload = { to, type: "text", text: { body: messageText } };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const resp = await fetch(`${baseUrl}${endpointPath}`, {
+        method: "POST",
+        headers: {
+          "X-API-Key": apiKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(htgwaPayload),
+        signal: controller.signal,
+      });
+      const data: any = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        return res.status(resp.status >= 400 && resp.status < 600 ? resp.status : 502).json({
+          success: false,
+          error: String(data?.error?.message || data?.message || data?.error || `HTGWA API பிழை (HTTP ${resp.status})`),
+        });
+      }
+      return res.json({
+        success: true,
+        provider: "htgwa",
+        to,
+        messageId: data?.messages?.[0]?.id || data?.messageId || data?.id || data?.data?.messageId || null,
+        status: "SENT",
+      });
+    } catch (err: any) {
+      return res.status(502).json({
+        success: false,
+        error:
+          err?.name === "AbortError"
+            ? "HTGWA சேவையகம் பதிலளிக்க அதிக நேரம் எடுத்தது."
+            : "HTGWA Cloud API இணைப்பில் பிழை ஏற்பட்டது.",
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  const handleHtgwaIncoming = async (req: any, res: any) => {
+    res.setHeader("Cache-Control", "no-store");
+    const configuredSecret = (process.env.HTGWA_FLOW_SECRET || "").trim();
+    if (!configuredSecret) {
+      return res.status(503).json({ error: "HTGWA_FLOW_SECRET is not configured" });
+    }
+    const providedSecret = String(
+      req.query?.secret || req.headers["x-htgwa-secret"] || req.body?.secret || ""
+    ).trim();
+    if (!providedSecret || !timingSafeEqualText(providedSecret, configuredSecret)) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+
+    const rawNum = String(req.query?.number || req.body?.number || req.body?.phone || "");
+    const digits = rawNum.replace(/[^\d]/g, "").slice(0, 18);
+    const number =
+      digits.length === 10 && digits.startsWith("07")
+        ? `94${digits.slice(1)}`
+        : digits.length === 9 && digits.startsWith("7")
+        ? `94${digits}`
+        : digits || "unknown";
+    const name = String(req.query?.name || req.body?.name || "பெற்றோர்").trim().slice(0, 100);
+    const message = String(req.query?.message || req.body?.message || "").trim().slice(0, 1000);
+    const answer = String(req.query?.answer || req.body?.answer || "").trim().slice(0, 1000);
+    const effectiveInput = answer || message;
+
+    const decodeFs = (val: any): any => {
+      if (!val || typeof val !== "object") return undefined;
+      if ("stringValue" in val) return val.stringValue;
+      if ("booleanValue" in val) return Boolean(val.booleanValue);
+      if ("integerValue" in val) return Number(val.integerValue);
+      if ("doubleValue" in val) return Number(val.doubleValue);
+      if ("nullValue" in val) return null;
+      if ("arrayValue" in val) {
+        return Array.isArray(val.arrayValue?.values) ? val.arrayValue.values.map(decodeFs) : [];
+      }
+      if ("mapValue" in val) {
+        const out: Record<string, any> = {};
+        for (const [k, v] of Object.entries(val.mapValue?.fields || {})) out[k] = decodeFs(v);
+        return out;
+      }
+      return undefined;
+    };
+
+    let rules: any[] = [...HTGWA_FALLBACK_RULES];
+    try {
+      const fsResp = await fetch(
+        `https://firestore.googleapis.com/v1/projects/${HTGWA_FIRESTORE_PROJECT}/databases/(default)/documents/singletons/whatsapp_auto_replies`
+      );
+      if (fsResp.ok) {
+        const fsJson: any = await fsResp.json();
+        const parsed = decodeFs(fsJson?.fields?.rules);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const ids = new Set(parsed.map((r: any) => String(r?.id || "")));
+          rules = [...parsed, ...HTGWA_FALLBACK_RULES.filter((f) => !ids.has(f.id))];
+        }
+      }
+    } catch {}
+
+    const active = rules
+      .filter((r) => r && r.isActive !== false)
+      .sort((a, b) => (Number(a.order) || 99) - (Number(b.order) || 99));
+    const q = effectiveInput.trim().toLowerCase();
+    const matched =
+      (q &&
+        (active.find(
+          (r) =>
+            String(r.id || "").toLowerCase() === q ||
+            (r.triggerKeywords || []).some((k: string) => String(k).trim().toLowerCase() === q)
+        ) ||
+          active.find((r) =>
+            (r.triggerKeywords || []).some((k: string) => {
+              const kw = String(k).trim().toLowerCase();
+              return kw.length >= 3 && q.includes(kw);
+            })
+          ))) ||
+      active.find((r) => r.isWelcomeMenu) ||
+      HTGWA_FALLBACK_RULES[0];
+
+    const replyText = String(matched?.messageText || HTGWA_FALLBACK_RULES[0].messageText).trim();
+    const now = new Date();
+    const id = `in_${now.getTime()}_${crypto.randomBytes(4).toString("hex")}`;
+
+    try {
+      await fetch(
+        `https://firestore.googleapis.com/v1/projects/${HTGWA_FIRESTORE_PROJECT}/databases/(default)/documents/whatsapp_inbox/${encodeURIComponent(id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fields: {
+              id: { stringValue: id },
+              number: { stringValue: number },
+              name: { stringValue: name || "பெற்றோர்" },
+              message: { stringValue: message || answer },
+              answer: { stringValue: answer },
+              reply: { stringValue: replyText },
+              matchedRuleId: { stringValue: String(matched?.id || "welcome_menu") },
+              matchedRuleTitle: { stringValue: String(matched?.title || "வரவேற்பு Menu") },
+              receivedAt: { stringValue: now.toISOString() },
+              timestampMs: { integerValue: String(now.getTime()) },
+            },
+          }),
+        }
+      );
+    } catch {}
+
+    return res.json({ reply: replyText, action: "reply" });
+  };
+
+  app.get("/api/htgwa/incoming", handleHtgwaIncoming);
+  app.post("/api/htgwa/incoming", handleHtgwaIncoming);
+
+  app.get("/api/htgwa/inbox", async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const fsResp = await fetch(
+        `https://firestore.googleapis.com/v1/projects/${HTGWA_FIRESTORE_PROJECT}/databases/(default)/documents/whatsapp_inbox?pageSize=100`
+      );
+      if (!fsResp.ok) return res.json({ messages: [] });
+      const data: any = await fsResp.json().catch(() => ({}));
+      const docs = Array.isArray(data?.documents) ? data.documents : [];
+      const messages = docs
+        .map((d: any) => {
+          const f = d?.fields || {};
+          return {
+            id: String(d?.name || "").split("/").pop() || f?.id?.stringValue || "",
+            number: f?.number?.stringValue || "",
+            name: f?.name?.stringValue || "பெற்றோர்",
+            message: f?.message?.stringValue || "",
+            answer: f?.answer?.stringValue || "",
+            reply: f?.reply?.stringValue || "",
+            matchedRuleId: f?.matchedRuleId?.stringValue || "",
+            matchedRuleTitle: f?.matchedRuleTitle?.stringValue || "",
+            receivedAt: f?.receivedAt?.stringValue || "",
+            timestampMs: Number(f?.timestampMs?.integerValue || f?.timestampMs?.doubleValue || 0),
+          };
+        })
+        .sort((a: any, b: any) => b.timestampMs - a.timestampMs)
+        .slice(0, 100);
+      return res.json({ messages });
+    } catch {
+      return res.json({ messages: [] });
+    }
+  });
+
+  app.delete("/api/htgwa/inbox", async (req, res) => {
+    const id = String(req.query?.id || "").trim();
+    if (!/^[a-zA-Z0-9_-]{4,80}$/.test(id)) {
+      return res.status(400).json({ error: "Invalid message id" });
+    }
+    try {
+      await fetch(
+        `https://firestore.googleapis.com/v1/projects/${HTGWA_FIRESTORE_PROJECT}/databases/(default)/documents/whatsapp_inbox/${encodeURIComponent(id)}`,
+        { method: "DELETE" }
+      );
+      return res.json({ success: true, id });
+    } catch {
+      return res.status(502).json({ error: "Inbox செய்தியை நீக்க முடியவில்லை." });
+    }
+  });
+
+  app.all("/api/backup/weekly", async (req, res) => {
+    try {
+      const mod = await import("./api/backup/weekly");
+      return mod.default(req, res);
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Backup handler failed" });
+    }
+  });
+
 
   // Email Configuration Status (never exposes credentials)
   app.get("/api/email-status", (_req, res) => {

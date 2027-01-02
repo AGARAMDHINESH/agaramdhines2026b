@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { Link } from "react-router-dom";
-import { getStudents, saveStudents, getFees, saveFees, getClasses, getAdminSettings, getSubjects } from "../../lib/db";
+import { getStudents, updateStudentFields, getFees, saveFees, getClasses, getAdminSettings, getSubjects } from "../../lib/db";
 import { Search, Calendar, CreditCard, User, BookOpen, DollarSign, CheckCircle, Printer, Download, Copy, FileText, Image as ImageIcon, Share2, Plus, Trash2, CheckSquare, Square, Upload } from "lucide-react";
 import { toPng, toBlob } from 'html-to-image';
 import jsPDF from 'jspdf';
@@ -415,14 +415,10 @@ export default function CollectFee() {
       await saveFees(updatedFees);
       setAllFees(updatedFees);
 
-      // Unblock zoom access automatically when fee is paid
-      const studentsList = await getStudents();
-      const updatedStudents = studentsList.map((s: any) => 
-        (s.id === selectedStudent.id || s.student_id === selectedStudent.student_id)
-          ? { ...s, zoomBlocked: false } 
-          : s
-      );
-      await saveStudents(updatedStudents);
+      // Unblock zoom access automatically for ONLY this paying student
+      if (selectedStudent?.id) {
+        await updateStudentFields(selectedStudent.id, { zoomBlocked: false });
+      }
 
       setReceiptData({
         studentId: selectedStudent.student_id || selectedStudent.id,

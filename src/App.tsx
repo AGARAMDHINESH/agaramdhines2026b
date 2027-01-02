@@ -38,6 +38,7 @@ import GradePerformanceDashboard from "./pages/Admin/GradePerformanceDashboard";
 import ExamSettings from "./pages/Admin/ExamSettings";
 import ApprovePassword from "./pages/Admin/ApprovePassword";
 import WhatsApp from "./pages/Admin/WhatsApp";
+import WhatsAppAutomation from "./pages/Admin/WhatsAppAutomation";
 import Announcements from "./pages/Admin/Announcements";
 import LiveChat from "./pages/Admin/LiveChat";
 import ChatbotSettings from "./pages/Admin/ChatbotSettings";
@@ -145,6 +146,7 @@ export default function App() {
           <Route path="account-statement" element={<AccountStatement />} />
           <Route path="student-fee-statement" element={<StudentFeeStatement />} />
           <Route path="whatsapp" element={<WhatsApp />} />
+          <Route path="whatsapp-automation" element={<WhatsAppAutomation />} />
           <Route path="announcements" element={<Announcements />} />
           <Route path="live-chat" element={<LiveChat />} />
           <Route path="chatbot-settings" element={<ChatbotSettings />} />
