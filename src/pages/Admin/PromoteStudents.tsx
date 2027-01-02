@@ -109,7 +109,7 @@ export default function PromoteStudents() {
                           className="rounded text-blue-600 focus:ring-blue-500 w-4 h-4"
                         />
                       </th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">ID</th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Roll No</th>
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
                     </tr>
                   </thead>
@@ -124,7 +124,7 @@ export default function PromoteStudents() {
                             className="rounded text-blue-600 focus:ring-blue-500 w-4 h-4"
                           />
                         </td>
-                        <td className="px-4 py-3 text-sm text-gray-500">{student.id}</td>
+                        <td className="px-4 py-3 text-sm font-medium text-gray-700">{student.rollNo || student.studentCode || "-"}</td>
                         <td className="px-4 py-3 text-sm font-medium text-gray-900">{student.name}</td>
                       </tr>
                     ))}
